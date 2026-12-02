@@ -1,5 +1,5 @@
 ﻿import { useState } from 'react';
-import { useDB, setDB, notify, professorVeAluno, confirmarPagamento, rotinaFinanceira, situacaoAluno, filialNome, professorEmDia, gerarFiliacao, planoFiliacao, descPlano, divisaoFiliacao } from '../../lib/db';
+import { useDB, setDB, notify, professorVeAluno, confirmarPagamento, rotinaFinanceira, situacaoAluno, filialNome, professorEmDia, gerarFiliacao, planoFiliacao, descPlano, divisaoFiliacao, idMensalidade } from '../../lib/db';
 import { brl, fmtDate, todayISO, monthISO, fmtMonth, uid, waLink, addDays, maskChavePix } from '../../lib/utils';
 import { PageHead, Card, Modal, Field, Stat, Tabs, StatusBadge, toast, Empty, Search, useConfirm } from '../../components/ui';
 import { PixBox, useRecebedor, recebedorLocal } from '../../components/shared';
@@ -361,9 +361,13 @@ export default function Financeiro({ user }) {
             className="btn"
             onClick={() => {
               if (!novo.pessoaId || !novo.valor) return toast('Informe a pessoa e o valor.');
+              // Uma mensalidade por mês: se já existe, o certo é editar a que está lá (✏️)
+              const comp = novo.vencimento.slice(0, 7);
+              if (novo.tipo === 'mensalidade' && db.pagamentos.some((p) => p.pessoaId === novo.pessoaId && p.tipo === 'mensalidade' && p.competencia === comp && p.status !== 'cancelado'))
+                return toast(`Já existe a mensalidade de ${comp.split('-').reverse().join('/')} desta pessoa. Edite a que já está lançada (✏️) em vez de criar outra.`);
               setDB((d) => {
                 const pessoa = d.alunos.find((a) => a.id === novo.pessoaId) || d.professores.find((p) => p.id === novo.pessoaId);
-                d.pagamentos.push({ ...novo, id: uid('pg'), valor: +novo.valor, filialId: pessoa.filialId, competencia: novo.vencimento.slice(0, 7), descricao: novo.descricao || TIPO[novo.tipo], status: 'pendente', criadoEm: new Date().toISOString(), lembretes: [] });
+                d.pagamentos.push({ ...novo, id: novo.tipo === 'mensalidade' ? idMensalidade(novo.pessoaId, comp) : uid('pg'), valor: +novo.valor, filialId: pessoa.filialId, competencia: novo.vencimento.slice(0, 7), descricao: novo.descricao || TIPO[novo.tipo], status: 'pendente', criadoEm: new Date().toISOString(), lembretes: [] });
                 notify(d, novo.pessoaId, 'Nova cobrança', `${novo.descricao || TIPO[novo.tipo]} — ${brl(novo.valor)}`);
               });
               setNovo(null);

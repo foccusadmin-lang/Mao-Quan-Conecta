@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useDB, setDB, notify, filialNome } from '../lib/db';
+import { useDB, setDB, notify, filialNome, idMensalidade } from '../lib/db';
 import { valorPlano, resumoPlano, temPlanos } from '../lib/planos';
 import { uid, brl, todayISO, monthISO, fmtMonth, addDays, addMonths, fmtDate } from '../lib/utils';
 import { Field, toast, Empty } from './ui';
@@ -56,7 +56,7 @@ export function CobrancaRetroativa({ user, alunoId, alunos, onFeito }) {
     setDB((d) => {
       for (const m of selecionados) {
         d.pagamentos.push({
-          id: uid('pg'), tipo: 'mensalidade', pessoaId: aluno.id, filialId: aluno.filialId, competencia: m,
+          id: idMensalidade(aluno.id, m), tipo: 'mensalidade', pessoaId: aluno.id, filialId: aluno.filialId, competencia: m,
           descricao: `Mensalidade ${m} (pendência anterior)${temPlanos(filial) && aluno.plano ? ` — ${resumoPlano(filial, aluno.plano)}` : ''}`,
           valor: valorDe(m), vencimento: modoVenc === 'novo' ? vencNovo : `${m}-${dia}`,
           status: 'pendente', criadoEm: agora, lembretes: [], retroativa: true, lancadoPor: user.nome,

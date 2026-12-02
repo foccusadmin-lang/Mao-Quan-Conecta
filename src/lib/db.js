@@ -212,6 +212,7 @@ async function gravarDiferencas() {
   const alvo = state;
   const base = servidor;
   let falhou = null;
+  let recarregar = false;
   const agora = Date.now();
 
   for (const col of COLECOES) {
@@ -230,8 +231,11 @@ async function gravarDiferencas() {
     for (let i = 0; i < novos.length; i += 200) {
       const lote = novos.slice(i, i + 200);
       const { error } = await supabase.from(col).insert(lote);
-      // Já existia no servidor (criado em outro aparelho): vira atualização
-      if (error?.code === '23505') alterados.push(...lote);
+      // Já existia no servidor (criado em outro aparelho): vira atualização.
+      // Pagamentos não: uma cobrança que já existe (ex.: mensalidade do mês gerada em outro aparelho, que pode até já
+      // estar paga) nunca é sobrescrita pela cópia local — os dados são recarregados do servidor.
+      if (error?.code === '23505' && col === 'pagamentos') recarregar = true;
+      else if (error?.code === '23505') alterados.push(...lote);
       else if (error) falhou = error;
     }
     for (let i = 0; i < alterados.length; i += 8) {
@@ -259,6 +263,7 @@ async function gravarDiferencas() {
     }
   }
   servidor = structuredClone(alvo);
+  if (recarregar && !falhou) await carregarTudo();
   if (falhou) {
     console.error('Falha ao gravar no Supabase:', falhou);
     window.dispatchEvent(new CustomEvent('mqc-erro', { detail: 'Não foi possível salvar uma alteração (sem permissão ou sem conexão). Os dados foram recarregados.' }));
@@ -816,6 +821,12 @@ export function frequencia(db, aluno, dias = 90) {
  * Rotina automática (roda ao abrir o app): gera mensalidades do mês,
  * dispara lembretes antes/depois do vencimento e notifica bloqueios.
  */
+/**
+ * Id fixo da mensalidade do mês (o mesmo em qualquer aparelho): se dois aparelhos gerarem a cobrança
+ * ao mesmo tempo, é o MESMO registro — não duplica. O banco também recusa uma 2ª mensalidade do mesmo mês.
+ */
+export const idMensalidade = (alunoId, competencia) => `mens-${alunoId}-${competencia}`;
+
 export function rotinaFinanceira() {
   const db0 = getDB();
   const comp = monthISO();
@@ -840,7 +851,7 @@ export function rotinaFinanceira() {
       const fil = draft.filiais.find((f) => f.id === a.filialId);
       const agora = new Date().toISOString();
       draft.pagamentos.push({
-        id: uid('pg'), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
+        id: idMensalidade(a.id, comp), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
         descricao: `Mensalidade ${comp} — ${resumoPlano(fil, a.plano)}`, valor: 0, valorOriginal: valorPlanoBruto(fil, a.plano), vencimento: `${comp}-${diaDe(a)}`,
         status: 'pago', pagoEm: agora, metodo: 'isencao', isencao: 'bolsa', confirmadoPor: 'Bolsa 100%',
         criadoEm: agora, lembretes: [], auditoria: [{ em: agora, por: 'Sistema', acao: 'isencao', motivo: 'Bolsista 100%' }],
@@ -852,7 +863,7 @@ export function rotinaFinanceira() {
       const agora = new Date().toISOString();
       const motivo = a.isentoPor ? a.isentoMotivo || 'Plano família' : 'Bolsista 100%';
       draft.pagamentos.push({
-        id: uid('pg'), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
+        id: idMensalidade(a.id, comp), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
         descricao: `Mensalidade ${comp} — ${motivo}`, valor: 0, valorOriginal: valorPlano(fil, a.plano), vencimento: `${comp}-${diaDe(a)}`,
         status: 'pago', pagoEm: agora, metodo: 'isencao', isencao: a.isentoPor ? 'familia' : 'bolsa', confirmadoPor: 'Isenção automática',
         criadoEm: agora, lembretes: [], auditoria: [{ em: agora, por: 'Sistema', acao: 'isencao', motivo }],
@@ -861,7 +872,7 @@ export function rotinaFinanceira() {
     } else if (!existe) {
       const fil = draft.filiais.find((f) => f.id === a.filialId);
       draft.pagamentos.push({
-        id: uid('pg'), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
+        id: idMensalidade(a.id, comp), tipo: 'mensalidade', pessoaId: a.id, filialId: a.filialId, competencia: comp,
         descricao: `Mensalidade ${comp}${temPlanos(fil) && a.plano ? ` — ${resumoPlano(fil, a.plano)}` : ""}`, valor: mensalidadeDoAluno(draft, a).valor, ...(mensalidadeDoAluno(draft, a).personalizada ? { valorPadrao: mensalidadeDoAluno(draft, a).padrao, personalizada: true } : {}), vencimento: `${comp}-${diaDe(a)}`,
         status: 'pendente', criadoEm: new Date().toISOString(), lembretes: [],
       });
