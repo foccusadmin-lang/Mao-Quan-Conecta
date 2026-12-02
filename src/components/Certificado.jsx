@@ -1,6 +1,6 @@
 // Certificado de graduação — modelo oficial da Associação (public/certificado/modelo.jpg, 2000x1411),
 // com nome, documento, graduação, data e assinaturas preenchidos pelo sistema.
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toPng, toJpeg } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { imprimirImagens } from '../lib/imprimir';
@@ -60,6 +60,41 @@ const P = (v) => `${(v / W) * 100}cqw`; // medida do modelo (px em 2000) → pro
 const texto = { position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: "'Delius', 'Comic Sans MS', cursive", color: '#1d1b1b', whiteSpace: 'nowrap' };
 const brilho = { textShadow: '0 0 6px #fff, 0 0 10px #fff, 0 0 14px #fff' };
 
+/**
+ * Nome do aluno embaixo da linha de assinatura: sempre inteiro (nunca "…").
+ * Usa o espaço livre entre o Presidente e a linha do professor; diminui a letra até caber e,
+ * se mesmo assim não couber (nomes muito longos), quebra em duas linhas.
+ */
+function NomeAssinatura({ nome }) {
+  const ref = useRef(null);
+  const [ajuste, setAjuste] = useState({ nome, fonte: 43, duas: false });
+  const [fontes, setFontes] = useState(0); // remede quando a fonte do certificado terminar de carregar
+  const atual = ajuste.nome === nome ? ajuste : { nome, fonte: 43, duas: false };
+  useEffect(() => {
+    document.fonts?.ready.then(() => setFontes((n) => n + 1));
+  }, []);
+  useEffect(() => setAjuste({ nome, fonte: 43, duas: false }), [fontes]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || ajuste.nome !== nome) return setAjuste({ nome, fonte: 43, duas: false });
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    if (!ajuste.duas && ajuste.fonte > 32) setAjuste({ nome, fonte: Math.max(32, Math.floor(ajuste.fonte * 0.93)), duas: false });
+    else if (!ajuste.duas) setAjuste({ nome, fonte: 31, duas: true });
+    else if (ajuste.fonte > 22) setAjuste({ nome, fonte: ajuste.fonte - 2, duas: true });
+  });
+  return (
+    <div
+      ref={ref}
+      style={{
+        ...texto, left: P(650), right: P(800), top: P(atual.duas ? 1256 : 1262), fontSize: P(atual.fonte),
+        ...(atual.duas ? { whiteSpace: 'normal', lineHeight: 1.05, textWrap: 'balance' } : {}),
+      }}
+    >
+      {nome}
+    </div>
+  );
+}
+
 /** Certificado renderizado sobre o modelo (escala com a largura do contêiner) */
 export function CertificadoVisual({ c, innerRef }) {
   return (
@@ -78,7 +113,7 @@ export function CertificadoVisual({ c, innerRef }) {
       <div style={{ ...texto, left: P(1100), right: P(280), top: P(1028), fontSize: P(44), textAlign: 'right' }}>
         {c.cidade}, {dataExtenso(c.data)}
       </div>
-      <div style={{ ...texto, left: P(720), right: P(850), top: P(1262), fontSize: P(43), overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.aluno}</div>
+      <NomeAssinatura nome={c.aluno} />
       {c.professor && (
         <div style={{ ...texto, ...brilho, left: P(1225), right: P(170), top: P(1198), fontSize: P(43), lineHeight: 1.1 }}>
           {c.professor.nome}
