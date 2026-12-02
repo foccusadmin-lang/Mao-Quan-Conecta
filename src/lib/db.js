@@ -655,6 +655,48 @@ export function professorEmDia(prof) {
   return !!prof?.filiacaoValidaAte && prof.filiacaoValidaAte >= todayISO();
 }
 
+/**
+ * Feriados nacionais do ano (fixos + móveis pela Páscoa). Carnaval (segunda e terça) entra como dia sem aula.
+ * Retorna [{ data: 'AAAA-MM-DD', nome }].
+ */
+export function feriadosNacionais(ano) {
+  // Páscoa (algoritmo de Meeus/Jones/Butcher)
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pascoa = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+  const fixo = (md, nome) => ({ data: `${ano}-${md}`, nome });
+  return [
+    fixo('01-01', 'Confraternização Universal'),
+    { data: addDays(pascoa, -48), nome: 'Carnaval' },
+    { data: addDays(pascoa, -47), nome: 'Carnaval' },
+    { data: addDays(pascoa, -2), nome: 'Sexta-feira Santa' },
+    fixo('04-21', 'Tiradentes'),
+    fixo('05-01', 'Dia do Trabalho'),
+    { data: addDays(pascoa, 60), nome: 'Corpus Christi' },
+    fixo('09-07', 'Independência do Brasil'),
+    fixo('10-12', 'Nossa Senhora Aparecida'),
+    fixo('11-02', 'Finados'),
+    fixo('11-15', 'Proclamação da República'),
+    fixo('11-20', 'Dia da Consciência Negra'),
+    fixo('12-25', 'Natal'),
+  ].sort((x, y) => x.data.localeCompare(y.data));
+}
+/**
+ * Dia sem aula nesta filial? Feriado nacional (a não ser que a Central marque que tem aula)
+ * ou dia cadastrado em Configurações → Feriados e dias sem aula (todas as filiais ou uma).
+ * Retorna { nome } ou null.
+ */
+export function diaSemAula(db, data, filialId) {
+  const cfg = db.config || {};
+  const extra = (cfg.diasSemAula || []).find((x) => x.data === data && (!x.filialId || x.filialId === filialId));
+  if (extra) return { nome: extra.nome || 'Sem aula' };
+  if ((cfg.feriadosComAula || []).includes(data)) return null;
+  const nac = feriadosNacionais(+data.slice(0, 4)).find((x) => x.data === data);
+  return nac ? { nome: nac.nome } : null;
+}
+
 /** Registro de falta lançado pelo professor / ADM na chamada (não é presença) */
 export const ehFalta = (p) => !!p?.falta;
 
@@ -695,7 +737,20 @@ export function frequencia(db, aluno, dias = 90) {
     const previstas = Math.max(1, Math.max(estimadas, presentes + lancadas.length) - abonadas);
     const faltas = Math.max(0, previstas - presentes);
     const pct = Math.min(100, Math.round((presentes / previstas) * 100));
-    return { previstas, presentes, faltas, faltasLancadas: lancadas.length, abonadas, extras: 0, pct, ok: pct >= min && faltas <= maxFaltas, min, maxFaltas, porGrade: false, ausencias };
+    // Sem grade: o detalhe é a lista dos próprios registros (presenças, faltas e marcações do app)
+    const detalhe = registros
+      .map((p) => {
+        const k = `${p.data}|${p.horario || p.turno || 'dia'}`;
+        const falta = ehFalta(p);
+        return {
+          chave: k, data: p.data, horario: p.horario || null, turno: p.turno || null, filialId: p.filialId,
+          presencaId: !falta && p.confirmada ? p.id : null, pendenteId: !falta && !p.confirmada ? p.id : null, faltaIds: falta ? [p.id] : [],
+          justificativa: justificativas.get(k) || null,
+          status: falta ? (abonada(k) ? 'abonada' : 'falta') : p.confirmada ? 'presente' : 'pendente',
+        };
+      })
+      .sort((a, b) => b.data.localeCompare(a.data));
+    return { previstas, presentes, faltas, faltasLancadas: lancadas.length, abonadas, extras: 0, pct, ok: pct >= min && faltas <= maxFaltas, min, maxFaltas, porGrade: false, ausencias, detalhe, extrasLista: [] };
   }
 
   // Aulas previstas: cada dia × cada horário dele naquele dia da semana (as de hoje só depois que terminam)
@@ -704,7 +759,8 @@ export function frequencia(db, aluno, dias = 90) {
   const sessoes = [];
   for (let d = inicio; d <= hoje; d = addDays(d, 1)) {
     const dow = diaDaData(d);
-    for (const h of meus) if (horarioNoDia(h, dow) && (d < hoje || h.fim <= horaAgora)) sessoes.push({ data: d, h });
+    // Feriado / dia sem aula na filial da aula: não é aula prevista (ninguém fica com falta)
+    for (const h of meus) if (horarioNoDia(h, dow) && (d < hoje || h.fim <= horaAgora) && !diaSemAula(db, d, h.filialId)) sessoes.push({ data: d, h });
   }
   const chave = (data, hid) => data + '|' + hid;
   const previstasSet = new Set(sessoes.map((s) => chave(s.data, s.h.id)));
@@ -715,12 +771,14 @@ export function frequencia(db, aluno, dias = 90) {
   // uma aula do mesmo dia, filial e período que ainda estiver vazia
   const feitas = new Set();
   const usadas = new Set();
-  for (const p of confirmadas) if (p.horario && previstasSet.has(chave(p.data, p.horario))) (feitas.add(chave(p.data, p.horario)), usadas.add(p.id));
+  const presencaDe = new Map(); // aula → presença que a preencheu
+  const preenche = (k, p) => (feitas.add(k), usadas.add(p.id), presencaDe.set(k, p.id));
+  for (const p of confirmadas) if (p.horario && previstasSet.has(chave(p.data, p.horario))) preenche(chave(p.data, p.horario), p);
   for (const p of confirmadas) {
     if (usadas.has(p.id)) continue;
     if (p.horario) continue; // treino num horário que não é o dele: extra
     const vaga = sessoes.find((s) => s.data === p.data && !feitas.has(chave(s.data, s.h.id)) && (!s.h.filialId || s.h.filialId === p.filialId) && presencaNoTurno(p, s.h.turno));
-    if (vaga) (feitas.add(chave(vaga.data, vaga.h.id)), usadas.add(p.id));
+    if (vaga) preenche(chave(vaga.data, vaga.h.id), p);
   }
   const lancadaEm = new Set(lancadas.map((p) => chave(p.data, p.horario)));
   const ausencias = sessoes
@@ -734,7 +792,24 @@ export function frequencia(db, aluno, dias = 90) {
   const extras = confirmadas.filter((p) => !usadas.has(p.id)).length;
   const faltas = previstas - presentes;
   const pct = previstas ? Math.round((presentes / previstas) * 100) : 100;
-  return { previstas, presentes, faltas, faltasLancadas: lancadas.length, abonadas, extras, pct, ok: pct >= min && faltas <= maxFaltas, min, maxFaltas, porGrade: true, ausencias };
+  // Detalhe aula a aula (para a equipe ver e corrigir): situação e os registros ligados a cada aula
+  const pendentes = registros.filter((p) => !p.confirmada && !ehFalta(p));
+  const detalhe = sessoes
+    .map((s) => {
+      const k = chave(s.data, s.h.id);
+      const presencaId = presencaDe.get(k) || null;
+      const faltaIds = lancadas.filter((p) => chave(p.data, p.horario) === k).map((p) => p.id);
+      const pendenteId = presencaId ? null : pendentes.find((p) => p.data === s.data && (p.horario ? p.horario === s.h.id : (!s.h.filialId || s.h.filialId === p.filialId) && presencaNoTurno(p, s.h.turno)))?.id || null;
+      return {
+        chave: k, data: s.data, horario: s.h.id, turno: s.h.turno || null, inicio: s.h.inicio, fim: s.h.fim, aula: s.h.aula,
+        filialId: s.h.filialId || lancadas.find((p) => p.data === s.data && p.horario === s.h.id)?.filialId || aluno.filialId,
+        presencaId, pendenteId, faltaIds, justificativa: justificativas.get(k) || null,
+        status: presencaId ? 'presente' : abonada(k) ? 'abonada' : faltaIds.length ? 'falta' : 'ausente',
+      };
+    })
+    .sort((a, b) => b.data.localeCompare(a.data) || (b.inicio || '').localeCompare(a.inicio || ''));
+  const extrasLista = confirmadas.filter((p) => !usadas.has(p.id)).map((p) => ({ id: p.id, data: p.data, turno: p.turno || null, horario: p.horario || null, filialId: p.filialId })).sort((a, b) => b.data.localeCompare(a.data));
+  return { previstas, presentes, faltas, faltasLancadas: lancadas.length, abonadas, extras, pct, ok: pct >= min && faltas <= maxFaltas, min, maxFaltas, porGrade: true, ausencias, detalhe, extrasLista };
 }
 
 /**

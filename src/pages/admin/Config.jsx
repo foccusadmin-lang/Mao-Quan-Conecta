@@ -1,6 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react';
-import { useDB, setDB, replaceDB, DEPARTAMENTOS_PADRAO } from '../../lib/db';
-import { uid, brl } from '../../lib/utils';
+import { useDB, setDB, replaceDB, DEPARTAMENTOS_PADRAO, feriadosNacionais } from '../../lib/db';
+import { uid, brl, todayISO, fmtDate } from '../../lib/utils';
 import { PageHead, Card, Field, Inp, toast, useConfirm, faixaFundo, useAutoSalvar, BarraSalvar } from '../../components/ui';
 import { FAIXAS_PADRAO, NIVEIS, TAXAS_EXAME_2026, GRAD_MODALIDADES_PADRAO } from '../../lib/seed';
 import { PixBox } from '../../components/shared';
@@ -219,6 +219,8 @@ export default function Config() {
           <button className="btn sm ghost" onClick={() => setDB((d) => d.precos.push({ id: uid('p'), nome: 'Novo pacote', valor: 0, descricao: '' }))}>+ Pacote</button>
         </Card>
 
+        <FeriadosEditor c={c} setC={setC} filiais={db.filiais} />
+
         <Card title="💾 Dados">
           <div className="row">
             <button className="btn dark" onClick={exportar}>⬇ Exportar backup</button>
@@ -232,5 +234,64 @@ export default function Config() {
       <BarraSalvar estado={estado} onSalvar={salvarAgora} />
       {confirmEl}
     </>
+  );
+}
+
+/**
+ * Feriados e dias sem aula: nesses dias ninguém fica com falta automática.
+ * Feriados nacionais entram sozinhos (dá para marcar que teve aula); os municipais, recessos e
+ * folgas são cadastrados aqui, para todas as filiais ou só uma.
+ */
+function FeriadosEditor({ c, setC, filiais }) {
+  const ano = +todayISO().slice(0, 4);
+  const [verAno, setVerAno] = useState(ano);
+  const [novo, setNovo] = useState({ data: '', nome: '', filialId: '' });
+  const comAula = c.feriadosComAula || [];
+  const extras = [...(c.diasSemAula || [])].sort((a, b) => a.data.localeCompare(b.data));
+  const alternaNacional = (data) => setC({ ...c, feriadosComAula: comAula.includes(data) ? comAula.filter((d) => d !== data) : [...comAula, data] });
+  const adicionar = () => {
+    if (!novo.data) return toast('Escolha a data.');
+    if (extras.some((x) => x.data === novo.data && (x.filialId || '') === novo.filialId)) return toast('Essa data já está na lista.');
+    setC({ ...c, diasSemAula: [...extras, { data: novo.data, nome: novo.nome.trim() || 'Sem aula', ...(novo.filialId ? { filialId: novo.filialId } : {}) }] });
+    setNovo({ data: '', nome: '', filialId: novo.filialId });
+  };
+  const nomeFilial = (id) => filiais.find((f) => f.id === id)?.nome || id;
+  return (
+    <Card title="🎌 Feriados e dias sem aula">
+      <p className="xs muted" style={{ marginTop: 0 }}>Nesses dias a aula não é prevista: ninguém fica com falta automática. Falta lançada na chamada continua valendo.</p>
+      <div className="row between mb">
+        <b className="small">Feriados nacionais de {verAno}</b>
+        <div className="row" style={{ gap: 4 }}>
+          <button type="button" className="btn sm ghost" onClick={() => setVerAno(verAno - 1)} aria-label="Ano anterior">‹</button>
+          <button type="button" className="btn sm ghost" onClick={() => setVerAno(verAno + 1)} aria-label="Próximo ano">›</button>
+        </div>
+      </div>
+      {feriadosNacionais(verAno).map((f) => (
+        <label key={f.data} className="check small" style={{ justifyContent: 'space-between', width: '100%' }}>
+          <span>{fmtDate(f.data)} · {f.nome}</span>
+          <span className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={comAula.includes(f.data)} onChange={() => alternaNacional(f.data)} />
+            <span className="xs">teve / terá aula</span>
+          </span>
+        </label>
+      ))}
+      <b className="small mt" style={{ display: 'block' }}>Feriados municipais, recessos e outros dias sem aula</b>
+      {extras.length === 0 && <div className="xs muted">Nenhum cadastrado.</div>}
+      {extras.map((x, i) => (
+        <div key={x.data + (x.filialId || '') + i} className="row small" style={{ gap: 6, margin: '4px 0' }}>
+          <span className="grow">{fmtDate(x.data)} · {x.nome} <span className="xs muted">· {x.filialId ? nomeFilial(x.filialId) : 'todas as filiais'}</span></span>
+          <button type="button" className="btn sm ghost icon" aria-label="Remover" onClick={() => setC({ ...c, diasSemAula: extras.filter((_, j) => j !== i) })}>✕</button>
+        </div>
+      ))}
+      <div className="row mt" style={{ gap: 6, alignItems: 'flex-end' }}>
+        <input type="date" value={novo.data} onChange={(e) => setNovo({ ...novo, data: e.target.value })} style={{ maxWidth: 160 }} />
+        <input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} placeholder="Ex.: Aniversário de Barueri, recesso" style={{ flex: '1 1 160px' }} />
+        <select value={novo.filialId} onChange={(e) => setNovo({ ...novo, filialId: e.target.value })} style={{ maxWidth: 200 }}>
+          <option value="">Todas as filiais</option>
+          {filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+        </select>
+        <button type="button" className="btn sm" onClick={adicionar}>+ Adicionar</button>
+      </div>
+    </Card>
   );
 }

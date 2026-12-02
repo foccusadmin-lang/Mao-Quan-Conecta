@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useDB, setDB, frequencia, notify, professorVeAluno, alunoNaFilial, filialExtraDoAluno, filialNome, TURNOS, nomeTurno, turnoAgora, alunoNoTurno, presencaNoTurno, horariosFilial, horarioAgora, alunoNoHorario, presencaNoHorario, rotuloHorario, diaDaData, DIAS_SEMANA, ehFalta } from '../../lib/db';
+import { useDB, setDB, frequencia, notify, professorVeAluno, alunoNaFilial, filialExtraDoAluno, filialNome, TURNOS, nomeTurno, turnoAgora, alunoNoTurno, presencaNoTurno, horariosFilial, horarioAgora, alunoNoHorario, presencaNoHorario, rotuloHorario, diaDaData, DIAS_SEMANA, ehFalta, diaSemAula } from '../../lib/db';
 import { TurnosBadge, HorariosFilialEditor } from '../../components/Turnos';
 import { uid, todayISO, fmtDate } from '../../lib/utils';
-import { PageHead, Card, Avatar, Faixa, Tabs, toast, Empty, Field, Search, useAutoSalvar, BarraSalvar } from '../../components/ui';
+import { PageHead, Card, Avatar, Faixa, Tabs, toast, Empty, Field, Search, useAutoSalvar, BarraSalvar, Modal } from '../../components/ui';
 import { AttendanceChart } from '../../components/shared';
 import { JustificativasEquipe } from '../../components/Justificativas';
+import { FrequenciaDetalhe } from '../../components/FrequenciaDetalhe';
 
 export default function Presenca({ user }) {
   const db = useDB();
@@ -14,6 +15,7 @@ export default function Presenca({ user }) {
   const [marcados, setMarcados] = useState({});
   const [faltas, setFaltas] = useState({}); // falta lançada pelo professor / ADM nesta aula
   const [sel, setSel] = useState(null);
+  const [detalhe, setDetalhe] = useState(null); // aluno aberto no detalhe aula a aula
   const [trava, setTrava] = useState(null);
   // Horário da chamada: o do professor (se ele dá aula em um só) ou o do momento; '' = todos
   const [turno, setTurno] = useState(() => {
@@ -139,6 +141,9 @@ export default function Presenca({ user }) {
           {turno && alunos.some((a) => !a.turnos?.length) && (
             <div className="xs muted mb">Alunos sem horário definido aparecem em todas as chamadas até escolherem o horário em “Meus Dados” (ou você definir na ficha do aluno).</div>
           )}
+          {diaSemAula(db, data, filial.id) && (
+            <div className="alert ink mb small">🎌 <b>{diaSemAula(db, data, filial.id).nome}</b> — dia sem aula: ninguém fica com falta automática nesta data. Se teve aula, a Central pode marcar em Configurações → Feriados.</div>
+          )}
           {pelosAlunos > 0 && <div className="alert gold mb small">📲 {pelosAlunos} aluno(s) marcaram presença pelo app — já pré-selecionados. Salve para confirmar.</div>}
           {lista.length === 0 && <Empty>{turno ? `Nenhum aluno neste horário (${rotuloSessao}).` : 'Nenhum aluno ativo na filial.'}</Empty>}
           {lista.map((a) => {
@@ -185,21 +190,26 @@ export default function Presenca({ user }) {
             {lista.map((a) => {
               const f = frequencia(db, a);
               return (
-                <button key={a.id} className="list-item" style={{ width: '100%', background: sel === a.id ? 'var(--red-soft)' : 'none', border: 0, cursor: 'pointer', textAlign: 'left', font: 'inherit', borderRadius: 8, padding: '10px 6px' }} onClick={() => setSel(a.id)}>
+                <button key={a.id} className="list-item" style={{ width: '100%', background: sel === a.id ? 'var(--red-soft)' : 'none', border: 0, cursor: 'pointer', textAlign: 'left', font: 'inherit', borderRadius: 8, padding: '10px 6px' }} title="Ver e corrigir presenças, faltas e justificativas" onClick={() => (setSel(a.id), setDetalhe(a.id))}>
                   <div className="grow">
-                    <div className="row between small"><b>{a.nome}</b><span>{f.pct}% · {f.presentes}/{f.previstas} aulas · {f.faltas} falta{f.faltas === 1 ? '' : 's'}{f.extras ? ` · +${f.extras} extra` : ''}</span></div>
+                    <div className="row between small"><b>{a.nome}</b><span>{f.pct}% · {f.presentes}/{f.previstas} aulas · {f.faltas} falta{f.faltas === 1 ? '' : 's'}{f.extras ? ` · +${f.extras} extra` : ''} <span className="xs muted">›</span></span></div>
                     <div className={`meter ${f.ok ? '' : 'bad'}`}><i style={{ width: f.pct + '%' }} /></div>
                   </div>
                 </button>
               );
             })}
             {lista.length === 0 && <Empty>Sem alunos.</Empty>}
+            {lista.length > 0 && <div className="xs muted mt">Toque em um aluno para ver aula a aula e corrigir presenças, faltas, abonos e justificativas.</div>}
           </Card>
           <Card title={sel ? `Gráfico — ${alunos.find((a) => a.id === sel)?.nome}` : 'Selecione um aluno'}>
             {sel ? <AttendanceChart alunoId={sel} /> : <Empty icon="📈">Toque em um aluno para ver o gráfico individual.</Empty>}
           </Card>
         </div>
       )}
+
+      <Modal open={!!detalhe} onClose={() => setDetalhe(null)} title={`Frequência — ${alunos.find((a) => a.id === detalhe)?.nome || ''}`} wide>
+        {detalhe && <FrequenciaDetalhe alunoId={detalhe} user={user} />}
+      </Modal>
 
       {tab === 'justificativas' && <JustificativasEquipe alunos={alunos} />}
 
