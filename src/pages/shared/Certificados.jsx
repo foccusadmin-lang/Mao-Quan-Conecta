@@ -109,6 +109,8 @@ export default function Certificados({ user }) {
   const [marcados, setMarcados] = useState(null); // null = todos (dentro do filtro de data)
   const [graduadosDesde, setGraduadosDesde] = useState('');
   const [gerando, setGerando] = useState('');
+  const [dataImpressa, setDataImpressa] = useState(''); // data do exame impressa nos certificados do lote
+  const [gravarData, setGravarData] = useState(false);
 
   // ---------- Aluno: os próprios certificados ----------
   if (isAluno) {
@@ -147,9 +149,22 @@ export default function Certificados({ user }) {
   };
   const lote = async (formato) => {
     if (!selecionados.length) return toast('Marque pelo menos um aluno.');
+    // Data do exame escolhida: sai impressa em todos os selecionados (e, se pedido, fica gravada em cada certificado)
+    const lista = selecionados.map((x) => (dataImpressa ? { ...x.ultimo, data: dataImpressa } : x.ultimo));
+    if (dataImpressa && gravarData) {
+      const agora = new Date().toISOString();
+      setDB((d) => {
+        for (const x of selecionados) {
+          const al = d.alunos.find((y) => y.id === x.a.id);
+          if (!al) continue;
+          const atual = al.certificados?.[x.ultimo.faixaIdx] || {};
+          al.certificados = { ...(al.certificados || {}), [x.ultimo.faixaIdx]: { ...atual, data: dataImpressa, por: user.nome, em: agora } };
+        }
+      });
+    }
     setGerando('Preparando…');
     try {
-      await certificadosEmLote(selecionados.map((x) => x.ultimo), formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
+      await certificadosEmLote(lista, formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
     } catch (e) {
       toast('Falha ao gerar: ' + e.message);
     } finally {
@@ -181,7 +196,16 @@ export default function Certificados({ user }) {
                 {graduadosDesde && <button type="button" className="btn link sm" onClick={() => (setGraduadosDesde(''), setMarcados(null))}>limpar</button>}
               </label>
             </div>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label className="small row" style={{ gap: 6 }} title="Data que sai escrita no certificado (ex.: data do exame). Vazio = a data de cada certificado">
+                Data impressa
+                <input type="date" value={dataImpressa} onChange={(e) => setDataImpressa(e.target.value)} style={{ maxWidth: 160 }} />
+              </label>
+              {dataImpressa && (
+                <label className="check xs" title="Os certificados selecionados passam a ter essa data também ao abrir individualmente">
+                  <input type="checkbox" checked={gravarData} onChange={(e) => setGravarData(e.target.checked)} /> Gravar também nos certificados
+                </label>
+              )}
               {gerando ? (
                 <span className="small muted">⏳ {gerando}</span>
               ) : (
