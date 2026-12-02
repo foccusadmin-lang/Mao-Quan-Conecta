@@ -3,7 +3,7 @@ import { useDB, setDB, situacaoAluno, filialNome, professorVeAluno } from '../..
 import { supabase } from '../../lib/supabase';
 import { fmtDate } from '../../lib/utils';
 import { PageHead, Card, Avatar, Faixa, Empty, Search, Modal, Field, toast } from '../../components/ui';
-import { certificadosDoAluno, CertificadoComAcoes } from '../../components/Certificado';
+import { certificadosDoAluno, CertificadoComAcoes, certificadosEmLote } from '../../components/Certificado';
 
 /** O aluno não lê o cadastro de professores: busca só nome/título para a assinatura */
 function useDbComAssinaturas(filialId) {
@@ -106,6 +106,9 @@ export default function Certificados({ user }) {
   const [q, setQ] = useState('');
   const [filial, setFilial] = useState(user.role === 'admin' ? '' : user.filialId);
   const [aberto, setAberto] = useState(null);
+  const [marcados, setMarcados] = useState(null); // null = todos (dentro do filtro de data)
+  const [graduadosDesde, setGraduadosDesde] = useState('');
+  const [gerando, setGerando] = useState('');
 
   // ---------- Aluno: os próprios certificados ----------
   if (isAluno) {
@@ -126,9 +129,33 @@ export default function Certificados({ user }) {
   const alunos = db.alunos
     .filter((a) => a.status === 'aprovado' && (!filial || a.filialId === filial) && professorVeAluno(db, user, a))
     .filter((a) => (a.nome + ' ' + (a.matricula || '')).toLowerCase().includes(q.toLowerCase()))
-    .map((a) => ({ a, n: certificadosDoAluno(db, a).length }))
+    .map((a) => {
+      const certs = certificadosDoAluno(db, a);
+      return { a, n: certs.length, ultimo: certs.at(-1) || null };
+    })
     .sort((x, y) => x.a.nome.localeCompare(y.a.nome));
   const aluno = aberto && db.alunos.find((a) => a.id === aberto);
+  // Impressão em lote: certificado da graduação atual de cada aluno marcado
+  const comCert = alunos.filter((x) => x.ultimo);
+  const desde = (x) => !graduadosDesde || (x.ultimo.data || '').slice(0, 10) >= graduadosDesde;
+  const marcado = (x) => (marcados ? marcados.has(x.a.id) : desde(x));
+  const selecionados = comCert.filter(marcado);
+  const alterna = (x) => {
+    const s = new Set(marcados || comCert.filter(desde).map((y) => y.a.id));
+    s.has(x.a.id) ? s.delete(x.a.id) : s.add(x.a.id);
+    setMarcados(s);
+  };
+  const lote = async (formato) => {
+    if (!selecionados.length) return toast('Marque pelo menos um aluno.');
+    setGerando('Preparando…');
+    try {
+      await certificadosEmLote(selecionados.map((x) => x.ultimo), formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
+    } catch (e) {
+      toast('Falha ao gerar: ' + e.message);
+    } finally {
+      setGerando('');
+    }
+  };
 
   return (
     <>
@@ -142,17 +169,42 @@ export default function Certificados({ user }) {
         )}
       </PageHead>
       <Card>
-        {alunos.length === 0 ? <Empty icon="📜">Nenhum aluno encontrado.</Empty> : alunos.map(({ a, n }) => (
+        {comCert.length > 0 && (
+          <div className="row between mb" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label className="check small">
+                <input type="checkbox" checked={selecionados.length === comCert.length} onChange={(e) => setMarcados(e.target.checked ? new Set(comCert.map((x) => x.a.id)) : new Set())} /> Selecionar todos ({selecionados.length}/{comCert.length})
+              </label>
+              <label className="small row" style={{ gap: 6 }} title="Marca só quem conquistou a graduação atual a partir desta data (ex.: data do último exame)">
+                Graduados desde
+                <input type="date" value={graduadosDesde} onChange={(e) => (setGraduadosDesde(e.target.value), setMarcados(null))} style={{ maxWidth: 160 }} />
+                {graduadosDesde && <button type="button" className="btn link sm" onClick={() => (setGraduadosDesde(''), setMarcados(null))}>limpar</button>}
+              </label>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              {gerando ? (
+                <span className="small muted">⏳ {gerando}</span>
+              ) : (
+                <>
+                  <button className="btn sm" disabled={!selecionados.length} onClick={() => lote('print')}>🖨 Imprimir selecionados ({selecionados.length})</button>
+                  <button className="btn sm ghost" disabled={!selecionados.length} onClick={() => lote('pdf')}>⬇ PDF dos selecionados</button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {alunos.length === 0 ? <Empty icon="📜">Nenhum aluno encontrado.</Empty> : alunos.map((x) => { const { a, n, ultimo } = x; return (
           <div key={a.id} className="list-item" style={{ flexWrap: 'wrap' }}>
+            <input type="checkbox" disabled={!ultimo} checked={!!ultimo && marcado(x)} onChange={() => alterna(x)} aria-label={`Selecionar ${a.nome} para impressão`} title={ultimo ? 'Incluir na impressão em lote' : 'Sem certificado'} />
             <Avatar src={a.foto} name={a.nome} />
             <div className="grow" style={{ minWidth: 160 }}>
               <div style={{ fontWeight: 600 }}>{a.nome}</div>
-              <div className="xs muted">{filialNome(db, a.filialId)} · <Faixa idx={a.faixaIdx} /></div>
+              <div className="xs muted">{filialNome(db, a.filialId)} · <Faixa idx={a.faixaIdx} />{ultimo && ` · certificado de ${fmtDate(ultimo.data)}`}</div>
             </div>
             <span className={`badge ${n ? 'ok' : ''}`}>{n ? `📜 ${n} certificado(s)` : 'Sem certificado ainda'}</span>
             <button className="btn sm" disabled={!n} onClick={() => setAberto(a.id)}>Ver certificados</button>
           </div>
-        ))}
+        ); })}
       </Card>
       <Modal open={!!aluno} onClose={() => setAberto(null)} title={`📜 Certificados — ${aluno?.nome || ''}`} wide>
         {aluno && <ListaCertificados db={db} aluno={aluno} podeAjustar user={user} />}

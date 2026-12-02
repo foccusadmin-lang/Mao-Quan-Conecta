@@ -2,6 +2,7 @@
 // com nome, documento, graduação, data e assinaturas preenchidos pelo sistema.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toPng, toJpeg } from 'html-to-image';
+import { createRoot } from 'react-dom/client';
 import { jsPDF } from 'jspdf';
 import { imprimirImagens } from '../lib/imprimir';
 import { maskCPF, maskRG } from '../lib/utils';
@@ -128,6 +129,43 @@ async function gerarImagem(node, jpg) {
   const escala = W / node.getBoundingClientRect().width; // exporta em 2000px de largura
   const opts = { pixelRatio: escala, cacheBust: true, backgroundColor: '#ffffff' };
   return jpg ? toJpeg(node, { ...opts, quality: 0.93 }) : toPng(node, opts);
+}
+
+/**
+ * Vários certificados de uma vez: cada um é montado fora da tela, vira imagem e entra numa
+ * única impressão ou num PDF (uma página A4 deitada por certificado).
+ */
+export async function certificadosEmLote(lista, formato, aoProgresso) {
+  const caixa = document.createElement('div');
+  caixa.style.cssText = 'position:fixed;left:-10000px;top:0;width:1000px;background:#fff';
+  document.body.appendChild(caixa);
+  const root = createRoot(caixa);
+  const imagens = [];
+  try {
+    await document.fonts?.ready;
+    for (const [i, c] of lista.entries()) {
+      aoProgresso?.(i + 1, lista.length);
+      let no = null;
+      root.render(<CertificadoVisual c={c} innerRef={(n) => (no = n)} />);
+      await new Promise((ok) => setTimeout(ok, 120)); // tempo para o nome se ajustar à linha de assinatura
+      await Promise.all([...caixa.querySelectorAll('img')].map((im) => (im.complete ? 0 : new Promise((r) => ((im.onload = r), (im.onerror = r))))));
+      imagens.push(await gerarImagem(no, true));
+    }
+  } finally {
+    root.unmount();
+    caixa.remove();
+  }
+  const arquivo = lista.length === 1 ? `certificado-${lista[0].aluno}-${lista[0].faixa}`.replace(/[^\w-]+/g, '_') : `certificados-${lista.length}`;
+  if (formato === 'pdf') {
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    imagens.forEach((img, i) => {
+      if (i) pdf.addPage('a4', 'landscape');
+      pdf.addImage(img, 'JPEG', 0, 0, 297, 210);
+    });
+    pdf.save(`${arquivo}.pdf`);
+  } else {
+    await imprimirImagens(imagens, { orientacao: 'landscape', titulo: arquivo });
+  }
 }
 
 /** Certificado + botões de download (PDF A4, JPG, PNG) e impressão */
