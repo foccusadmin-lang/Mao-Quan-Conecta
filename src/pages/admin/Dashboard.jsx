@@ -41,7 +41,7 @@ export default function AdminDashboard() {
         <Stat label="Recebido no mês" value={brl(recebidoMes)} icon="💰" tone="ok" />
         <Stat label="A receber" value={brl(aReceber)} icon="🧾" tone="gold" />
         <Stat label="Inadimplentes" value={inadimplentes.length} icon="⛔" tone="red" />
-        <Stat label="Aptos p/ exame" value={aprovados.filter((a) => a.preExame?.status === 'apto').length} icon="🎖️" tone="ink" />
+        <Stat label="Aprovados no último exame" value={aprovados.filter((a) => a.preExame?.status === 'apto').length} icon="🎖️" tone="ink" />
       </div>
 
       <div className="mt"><AulasDoDia /></div>
