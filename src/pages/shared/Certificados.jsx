@@ -112,6 +112,8 @@ export default function Certificados({ user }) {
   const [gerando, setGerando] = useState('');
   const [dataImpressa, setDataImpressa] = useState(''); // data do exame impressa nos certificados do lote
   const [gravarData, setGravarData] = useState(false);
+  const [profAssina, setProfAssina] = useState(''); // professor que assina todos os certificados do lote (filial escolhida)
+  const profsDaFilial = useProfessoresDaFilial(isAluno ? null : filial, !isAluno && !!filial);
 
   // ---------- Aluno: os próprios certificados ----------
   if (isAluno) {
@@ -151,8 +153,13 @@ export default function Certificados({ user }) {
   const lote = async (formato) => {
     if (!selecionados.length) return toast('Marque pelo menos um aluno.');
     // Data do exame escolhida: sai impressa em todos os selecionados (e, se pedido, fica gravada em cada certificado)
-    const lista = selecionados.map((x) => (dataImpressa ? { ...x.ultimo, data: dataImpressa } : x.ultimo));
-    if (dataImpressa && gravarData) {
+    const prof = profsDaFilial.find((p) => p.id === profAssina);
+    const lista = selecionados.map((x) => ({
+      ...x.ultimo,
+      ...(dataImpressa ? { data: dataImpressa } : {}),
+      ...(prof ? { professorId: prof.id, professor: { nome: prof.nome?.trim(), titulo: prof.titulo || 'Laoshi' } } : {}),
+    }));
+    if ((dataImpressa || prof) && gravarData) {
       const agora = new Date().toISOString();
       setDB((d) => {
         for (const x of selecionados) {
@@ -160,7 +167,7 @@ export default function Certificados({ user }) {
           if (!al) continue;
           const k = x.ultimo.chave ?? x.ultimo.faixaIdx;
           const atual = al.certificados?.[k] || {};
-          al.certificados = { ...(al.certificados || {}), [k]: { ...atual, data: dataImpressa, por: user.nome, em: agora } };
+          al.certificados = { ...(al.certificados || {}), [k]: { ...atual, ...(dataImpressa ? { data: dataImpressa } : {}), ...(prof ? { professorId: prof.id } : {}), por: user.nome, em: agora } };
         }
       });
     }
@@ -179,7 +186,7 @@ export default function Certificados({ user }) {
       <PageHead title="Certificados" sub={user.role === 'admin' ? 'Certificados de graduação de todas as filiais' : `Alunos de ${filialNome(db, user.filialId)}`}>
         <Search value={q} onChange={setQ} placeholder="Nome ou matrícula" />
         {user.role === 'admin' && (
-          <select value={filial} onChange={(e) => setFilial(e.target.value)} style={{ maxWidth: 220 }}>
+          <select value={filial} onChange={(e) => (setFilial(e.target.value), setProfAssina(''))} style={{ maxWidth: 220 }}>
             <option value="">Todas as filiais</option>
             {db.filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
           </select>
@@ -203,8 +210,15 @@ export default function Certificados({ user }) {
                 Data impressa
                 <input type="date" value={dataImpressa} onChange={(e) => setDataImpressa(e.target.value)} style={{ maxWidth: 160 }} />
               </label>
-              {dataImpressa && (
-                <label className="check xs" title="Os certificados selecionados passam a ter essa data também ao abrir individualmente">
+              <label className="small row" style={{ gap: 6 }} title={filial ? 'Professor que assina todos os certificados impressos desta filial' : 'Escolha uma filial para definir o professor que assina'}>
+                Professor que assina
+                <select value={profAssina} disabled={!filial} onChange={(e) => setProfAssina(e.target.value)} style={{ maxWidth: 220 }}>
+                  <option value="">{filial ? 'Automático (de cada certificado)' : 'Escolha uma filial'}</option>
+                  {profsDaFilial.map((p) => <option key={p.id} value={p.id}>{p.titulo ? `${p.titulo} ` : ''}{p.nome}</option>)}
+                </select>
+              </label>
+              {(dataImpressa || profAssina) && (
+                <label className="check xs" title="Os certificados selecionados passam a ter essa data e/ou esse professor também ao abrir individualmente">
                   <input type="checkbox" checked={gravarData} onChange={(e) => setGravarData(e.target.checked)} /> Gravar também nos certificados
                 </label>
               )}
