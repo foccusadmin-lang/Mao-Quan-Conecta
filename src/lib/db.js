@@ -707,6 +707,21 @@ export function diaSemAula(db, data, filialId) {
   return nac ? { nome: nac.nome } : null;
 }
 
+/**
+ * Sexo do aluno ('f' | 'm'): o da ficha; sem ele, um palpite pelo primeiro nome
+ * (nomes terminados em "a" e alguns femininos comuns → feminino). Nome sem palpite seguro → '' (neutro).
+ */
+const FEMININOS = new Set(['alice', 'beatriz', 'raquel', 'isabel', 'isabelle', 'rachel', 'ester', 'esther', 'ruth', 'rute', 'miriam', 'carmen', 'ingrid', 'lis', 'liz', 'rose', 'simone', 'denise', 'daniele', 'danielle', 'gabrielle', 'michele', 'michelle', 'jaqueline', 'nicole', 'yasmin', 'yasmim', 'lilian', 'liliane', 'mary', 'katherine', 'kathleen', 'jeane', 'jane', 'rayanne', 'rejane', 'sarah', 'raissa', 'lays', 'thais', 'tais', 'naiane', 'nauhany', 'vitoria', 'victoria', 'heloise', 'louise', 'monique', 'iris', 'agnes', 'mirian', 'suelen', 'ellen', 'helen', 'karen', 'caren', 'kelly', 'evelyn', 'sophie', 'chloe']);
+const MASCULINOS_EM_A = new Set(['luca', 'joshua', 'nicola', 'juca', 'garcia', 'costa']);
+export function generoDoAluno(a) {
+  if (a?.genero === 'f' || a?.genero === 'm') return a.genero;
+  const primeiro = (a?.nome || '').trim().split(/\s+/)[0]?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') || '';
+  if (!primeiro) return '';
+  if (FEMININOS.has(primeiro)) return 'f';
+  if (MASCULINOS_EM_A.has(primeiro)) return 'm';
+  return primeiro.endsWith('a') ? 'f' : 'm';
+}
+
 /** Registro de falta lançado pelo professor / ADM na chamada (não é presença) */
 export const ehFalta = (p) => !!p?.falta;
 

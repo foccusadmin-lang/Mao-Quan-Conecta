@@ -64,7 +64,7 @@ export function dadosDeclaracao(db, a) {
     rg: d.rg || a.rg || '',
     cpf: d.cpf || a.cpf || '',
     modalidade: d.modalidade || mods.join(' e ') || '',
-    genero: d.genero || '',
+    genero: d.genero || (a.genero === 'f' || a.genero === 'm' ? a.genero : ''),
     entidade: ENTIDADES[d.entidade] ? d.entidade : 'maoquan',
     horarios: d.horarios?.length ? d.horarios : horariosDaGrade(db, a),
   };

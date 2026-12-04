@@ -351,6 +351,13 @@ function AlunoModal({ id, user, onClose, ask }) {
             <Field label="E-mail (Google)"><Inp obj={f} set={setF} k="email" type="email" disabled={!isAdmin} /></Field>
             <Field label="Telefone"><Inp obj={f} set={setF} k="telefone" type="tel" mask={maskTelefone} placeholder="(11) 90000-0000" /></Field>
             <Field label="Nascimento"><Inp obj={f} set={setF} k="nascimento" type="date" /></Field>
+            <Field label="Sexo" hint="Usado no certificado e na declaração (a aluna / o aluno)">
+              <select value={f.genero || ''} onChange={(e) => setF({ ...f, genero: e.target.value || undefined })}>
+                <option value="">Não informado</option>
+                <option value="f">Feminino</option>
+                <option value="m">Masculino</option>
+              </select>
+            </Field>
             <Field label="RG"><input value={maskRG(f.rg || '')} onChange={(e) => setF({ ...f, rg: maskRG(e.target.value) })} placeholder="00.000.000-0" inputMode="text" maxLength={12} /></Field>
             <Field label="CPF"><input value={maskCPF(f.cpf || '')} inputMode="numeric" onChange={(e) => setF({ ...f, cpf: maskCPF(e.target.value) })} placeholder="000.000.000-00" maxLength={14} /></Field>
             <Field label="Responsável"><Inp obj={f} set={setF} k="responsavel" /></Field>

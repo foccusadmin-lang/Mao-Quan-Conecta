@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { jsPDF } from 'jspdf';
 import { imprimirImagens } from '../lib/imprimir';
 import { maskCPF, maskRG } from '../lib/utils';
+import { generoDoAluno } from '../lib/db';
 import { toast } from './ui';
 
 const W = 2000;
@@ -75,6 +76,7 @@ export function certificadoDaFaixa(db, aluno, idx, extra = {}) {
     ajustado: !!(aj.data || aj.cidade || aj.professorId),
     professorId: prof?.id || null,
     aluno: aluno.nome,
+    genero: generoDoAluno(aluno), // 'f' → a aluna / Portadora; 'm' → o aluno / Portador; '' → o(a)
     documento: aluno.cpf ? { tipo: 'CPF', numero: maskCPF(aluno.cpf) } : aluno.rg ? { tipo: 'RG', numero: maskRG(aluno.rg) } : null,
     professor: prof ? { nome: prof.nome?.trim(), titulo: prof.titulo || 'Laoshi' } : porNome ? { nome: porNome, titulo: '' } : null,
     atual: chave === aluno.faixaIdx, // o certificado mais recente (da faixa que o aluno acabou de concluir)
@@ -126,10 +128,10 @@ export function CertificadoVisual({ c, innerRef }) {
     <div ref={innerRef} style={{ position: 'relative', width: '100%', aspectRatio: `${W} / ${H}`, containerType: 'inline-size', background: '#fff', overflow: 'hidden' }}>
       <img src="./certificado/modelo.jpg" alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} crossOrigin="anonymous" />
       <div style={{ ...texto, ...brilho, top: P(676), fontSize: P(45) }}>
-        Certifico que o aluno <b>{c.aluno}</b>,
+        Certifico que {c.genero === 'f' ? 'a aluna' : c.genero === 'm' ? 'o aluno' : 'o(a) aluno(a)'} <b>{c.aluno}</b>,
       </div>
       <div style={{ ...texto, ...brilho, top: P(753), fontSize: P(45) }}>
-        {c.documento ? <>Portador do {c.documento.tipo} nº <b>{c.documento.numero}</b>, </> : null}concluiu com êxito a <b>{c.ordem}ª</b> graduação
+        {c.documento ? <>{c.genero === 'f' ? 'Portadora' : c.genero === 'm' ? 'Portador' : 'Portador(a)'} do {c.documento.tipo} nº <b>{c.documento.numero}</b>, </> : null}concluiu com êxito a <b>{c.ordem}ª</b> graduação
       </div>
       <div style={{ ...texto, ...brilho, top: P(830), fontSize: P(45) }}>
         na fase {c.fase} da faixa <b>{c.faixa}</b> na Avaliação Técnica, Física,
