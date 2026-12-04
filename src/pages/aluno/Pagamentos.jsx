@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
-import { useDB, situacaoAluno, taxasExame, taxaExameFaixa } from '../../lib/db';
+import { useDB, situacaoAluno, taxasExame, taxaExameFaixa, proximaFaixa } from '../../lib/db';
 import { brl, fmtDate, todayISO } from '../../lib/utils';
 
 import { PageHead, Card, Modal, Faixa } from '../../components/ui';
@@ -14,7 +14,7 @@ import { PixBox, InvestButton } from '../../components/shared';
 function TaxaProximoExame({ user, onPagar }) {
   const db = useDB();
   const faixas = db.config.faixas || [];
-  const idx = (user.faixaIdx ?? -1) + 1;
+  const idx = user.faixaIdx == null ? 0 : proximaFaixa(user.faixaIdx); // da Neutra, o exame é para a Branca
   const proxima = faixas[idx];
   if (!proxima || taxasExame(db)[proxima.nome] == null) return null; // última faixa da tabela (ou faixas pretas): sem taxa aqui
   const valor = taxaExameFaixa(db, idx);

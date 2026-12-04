@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useDB, setDB, notify, professorVeAluno, frequencia, filialNome, taxaExameFaixa } from '../../lib/db';
+import { useDB, setDB, notify, professorVeAluno, frequencia, filialNome, taxaExameFaixa, proximaFaixa } from '../../lib/db';
 import { uid, todayISO, addDays, fmtDate, brl } from '../../lib/utils';
 import { PageHead, Card, Avatar, Faixa, Tabs, useConfirm, toast, Empty, Search } from '../../components/ui';
 import { certificadoDaFaixa, certificadosEmLote } from '../../components/Certificado';
@@ -43,7 +43,7 @@ export default function Graduacao({ user }) {
   const faixaNome = (idx) => db.config.faixas[idx]?.nome || '—';
 
   // ---------------- Taxa de exame (separada do resultado) ----------------
-  const proxima = (a) => db.config.faixas[a.faixaIdx + 1];
+  const proxima = (a) => db.config.faixas[proximaFaixa(a.faixaIdx)];
   const taxaDe = (a) => db.pagamentos.find((p) => p.pessoaId === a.id && p.tipo === 'exame' && p.status !== 'cancelado' && (p.descricao || '').includes(proxima(a)?.nome || '—'));
   const podeLiberar = (a) => !!proxima(a) && !taxaDe(a);
   const liberarTaxas = (lista) => {
@@ -52,8 +52,8 @@ export default function Graduacao({ user }) {
     const agora = new Date().toISOString();
     setDB((d) => {
       for (const a of alvo) {
-        const nome = d.config.faixas[a.faixaIdx + 1]?.nome || 'graduação';
-        const valor = taxaExameFaixa(d, a.faixaIdx + 1);
+        const nome = d.config.faixas[proximaFaixa(a.faixaIdx)]?.nome || 'graduação';
+        const valor = taxaExameFaixa(d, proximaFaixa(a.faixaIdx));
         d.pagamentos.push({
           id: uid('pg'), tipo: 'exame', pessoaId: a.id, filialId: a.filialId, competencia: hoje.slice(0, 7),
           descricao: `Taxa de exame — ${nome}`, valor, vencimento, status: 'pendente', criadoEm: agora, lembretes: [], liberadaPor: user.nome,
@@ -64,7 +64,7 @@ export default function Graduacao({ user }) {
     toast(alvo.length === 1 ? `Taxa liberada para ${alvo[0].nome.split(' ')[0]}.` : `${alvo.length} taxas de exame liberadas.`);
   };
   const liberarUma = (a) =>
-    ask(`Liberar a taxa de exame de ${a.nome} (${proxima(a)?.nome}): ${brl(taxaExameFaixa(db, a.faixaIdx + 1))}, vencimento ${fmtDate(vencimento)}?`, () => liberarTaxas([a]), 'Liberar taxa');
+    ask(`Liberar a taxa de exame de ${a.nome} (${proxima(a)?.nome}): ${brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}, vencimento ${fmtDate(vencimento)}?`, () => liberarTaxas([a]), 'Liberar taxa');
   const grupos = Object.values(
     alunos.filter(podeLiberar).reduce((acc, a) => {
       (acc[a.faixaIdx] ||= { idx: a.faixaIdx, alunos: [] }).alunos.push(a);
@@ -73,11 +73,11 @@ export default function Graduacao({ user }) {
   ).sort((x, y) => x.idx - y.idx);
   const gruposLote = grupos.filter((g) => faixaLote === '' || String(g.idx) === faixaLote);
   const doLote = gruposLote.flatMap((g) => g.alunos);
-  const totalLote = doLote.reduce((s, a) => s + taxaExameFaixa(db, a.faixaIdx + 1), 0);
+  const totalLote = doLote.reduce((s, a) => s + taxaExameFaixa(db, proximaFaixa(a.faixaIdx)), 0);
   const liberarLote = () =>
     ask(
       `Liberar ${doLote.length} taxa(s) de exame, vencimento ${fmtDate(vencimento)}: ` +
-        gruposLote.map((g) => `${faixaNome(g.idx)} → ${faixaNome(g.idx + 1)}: ${g.alunos.length} × ${brl(taxaExameFaixa(db, g.idx + 1))}`).join('; ') +
+        gruposLote.map((g) => `${faixaNome(g.idx)} → ${faixaNome(proximaFaixa(g.idx))}: ${g.alunos.length} × ${brl(taxaExameFaixa(db, proximaFaixa(g.idx)))}`).join('; ') +
         `. Total ${brl(totalLote)}.`,
       () => liberarTaxas(doLote),
       'Liberar taxas'
@@ -90,12 +90,16 @@ export default function Graduacao({ user }) {
 
   const lancar = (a, resultado) => {
     const de = a.faixaIdx;
-    const para = Math.min(db.config.faixas.length - 1, de + 1);
+    const para = Math.min(db.config.faixas.length - 1, proximaFaixa(de));
+    // Da Neutra, quem não é aprovado vai para a Branca Ponta Vermelha (mesmo valor da Neutra)
+    const neutraNaoAprovado = resultado === 'nao_apto' && de === 0;
     const taxa = taxaDe(a);
     const aviso = resultado === 'apto' && taxa?.status !== 'pago' ? ' Atenção: a taxa de exame desta graduação ainda não consta como paga.' : '';
     const texto = {
-      apto: `${a.nome} foi APROVADO(A) no exame de ${fmtDate(dataExame)}? A faixa avança de ${faixaNome(de)} para ${faixaNome(para)} e o conteúdo e o certificado da nova faixa são liberados.${aviso}`,
-      nao_apto: `${a.nome} NÃO foi aprovado(a) no exame de ${fmtDate(dataExame)}? Continua na faixa ${faixaNome(de)}.`,
+      apto: `${a.nome} foi APROVADO(A) no exame de ${fmtDate(dataExame)}? A faixa avança de ${faixaNome(de)} para ${faixaNome(para)} e o conteúdo da nova faixa é liberado.${de >= 2 ? ` O certificado da faixa concluída (${faixaNome(de)}) fica disponível.` : ''}${aviso}`,
+      nao_apto: neutraNaoAprovado
+        ? `${a.nome} NÃO foi aprovado(a) no exame de ${fmtDate(dataExame)}? Da Neutra, passa para a ${faixaNome(1)}.`
+        : `${a.nome} NÃO foi aprovado(a) no exame de ${fmtDate(dataExame)}? Continua na faixa ${faixaNome(de)}.`,
       reforco: `${a.nome} precisa de reforço (exame de ${fmtDate(dataExame)})? Continua na faixa ${faixaNome(de)}, podendo fazer uma 2ª chamada ou o próximo exame a partir de ${fmtDate(maisMeses(dataExame, MESES_NOVA_TENTATIVA))}.`,
     }[resultado];
     ask(texto, () => {
@@ -104,7 +108,7 @@ export default function Graduacao({ user }) {
         const x = d.alunos.find((y) => y.id === a.id);
         const reg = {
           id: uid('ex'), data: dataExame, resultado, faixaDe: de, por: user.nome, em: agora,
-          ...(resultado === 'apto' ? { faixaPara: para } : {}),
+          ...(resultado === 'apto' ? { faixaPara: para } : neutraNaoAprovado ? { faixaPara: 1 } : {}),
           ...(resultado === 'reforco' ? { novaTentativa: maisMeses(dataExame, MESES_NOVA_TENTATIVA) } : {}),
         };
         x.exames = [...(x.exames || []).filter((r) => r.data !== dataExame), reg];
@@ -115,7 +119,11 @@ export default function Graduacao({ user }) {
           x.historicoGraduacao = [...(x.historicoGraduacao || []), { data: dataExame, faixaIdx: para, por: user.nome, exame: true }];
           x.inscritoExame = false;
           if (x.propostaGraduacao) x.propostaGraduacao.decidida = true;
-          notify(d, a.id, 'Parabéns! Aprovado(a) no exame 🎖️', `Você agora é ${d.config.faixas[para].nome}. O conteúdo técnico e o certificado da nova faixa foram liberados.`);
+          notify(d, a.id, 'Parabéns! Aprovado(a) no exame 🎖️', `Você agora é ${d.config.faixas[para].nome}. O conteúdo técnico da nova faixa foi liberado.`);
+        } else if (neutraNaoAprovado) {
+          x.faixaIdx = 1;
+          x.historicoGraduacao = [...(x.historicoGraduacao || []), { data: dataExame, faixaIdx: 1, por: user.nome, exame: true, resultado: 'nao_apto' }];
+          notify(d, a.id, 'Resultado do exame de graduação', `Você passa para a faixa ${d.config.faixas[1].nome}. Continue treinando para o próximo exame!`);
         } else if (resultado === 'nao_apto') {
           notify(d, a.id, 'Resultado do exame de graduação', `Desta vez você não foi aprovado(a) e continua na faixa ${d.config.faixas[de].nome}. Converse com seu professor sobre os próximos passos.`);
         } else {
@@ -130,7 +138,7 @@ export default function Graduacao({ user }) {
   // Se a faixa foi corrigida na ficha depois do exame, a faixa atual fica como está: sai só o resultado
   // (e a graduação registrada por esta aprovação, para não sobrar certificado dela).
   const desfazer = (a, r) => {
-    const aprovado = r.resultado === 'apto';
+    const aprovado = Number.isInteger(r.faixaPara); // o resultado mudou a faixa (aprovado, ou Neutra → Branca Ponta Vermelha)
     const voltaFaixa = aprovado && a.faixaIdx === r.faixaPara;
     const mudouDepois = aprovado && !voltaFaixa;
     ask(
@@ -169,7 +177,7 @@ export default function Graduacao({ user }) {
     if (!paraImprimir.length) return toast('Nenhum aprovado selecionado.');
     setGerando('Preparando…');
     try {
-      await certificadosEmLote(paraImprimir.map((x) => certificadoDaFaixa(db, x.a, x.r.faixaDe, { data: x.r.data, por: x.r.por })), formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
+      await certificadosEmLote(paraImprimir.map((x) => certificadoDaFaixa(db, x.a, x.r.faixaDe, { data: x.r.data, por: x.r.por, chave: x.r.faixaPara })), formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
     } catch (e) {
       toast('Falha ao gerar: ' + e.message);
     } finally {
@@ -210,7 +218,7 @@ export default function Graduacao({ user }) {
                   <option value="">Todas as graduações ({grupos.reduce((s, g) => s + g.alunos.length, 0)} alunos)</option>
                   {grupos.map((g) => (
                     <option key={g.idx} value={String(g.idx)}>
-                      {faixaNome(g.idx)} → {faixaNome(g.idx + 1)} · {g.alunos.length} × {brl(taxaExameFaixa(db, g.idx + 1))}
+                      {faixaNome(g.idx)} → {faixaNome(proximaFaixa(g.idx))} · {g.alunos.length} × {brl(taxaExameFaixa(db, proximaFaixa(g.idx)))}
                     </option>
                   ))}
                 </select>
@@ -236,14 +244,14 @@ export default function Graduacao({ user }) {
                   <div className="grow" style={{ minWidth: 180 }}>
                     <div style={{ fontWeight: 600 }}>{a.nome}</div>
                     <div className="row xs muted" style={{ gap: 6 }}>
-                      <Faixa idx={a.faixaIdx} /> → <Faixa idx={a.faixaIdx + 1} />
+                      <Faixa idx={a.faixaIdx} /> → <Faixa idx={proximaFaixa(a.faixaIdx)} />
                       {isAdmin && <span>· {filialNome(db, a.filialId)}</span>}
                     </div>
                   </div>
                   {taxa ? (
                     <span className={`badge ${taxa.status === 'pago' ? 'ok' : 'warn'}`}>{taxa.status === 'pago' ? `✓ Taxa paga · ${brl(taxa.valor)}` : `Taxa liberada · ${brl(taxa.valor)} · vence ${fmtDate(taxa.vencimento)}`}</span>
                   ) : proxima(a) ? (
-                    <button className="btn sm dark" title={`Taxa para ${proxima(a)?.nome}`} onClick={() => liberarUma(a)}>💳 Liberar taxa · {brl(taxaExameFaixa(db, a.faixaIdx + 1))}</button>
+                    <button className="btn sm dark" title={`Taxa para ${proxima(a)?.nome}`} onClick={() => liberarUma(a)}>💳 Liberar taxa · {brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}</button>
                   ) : (
                     <span className="badge">Última graduação</span>
                   )}
@@ -309,7 +317,7 @@ export default function Graduacao({ user }) {
                   <div className="grow" style={{ minWidth: 180 }}>
                     <div style={{ fontWeight: 600 }}>{a.nome}</div>
                     <div className="row xs muted" style={{ gap: 6 }}>
-                      <Faixa idx={de} /> → <Faixa idx={de + 1} />
+                      <Faixa idx={de} /> → <Faixa idx={r?.faixaPara ?? proximaFaixa(de)} />
                       {isAdmin && <span>· {filialNome(db, a.filialId)}</span>}
                     </div>
                     {r?.resultado === 'apto' && a.faixaIdx !== r.faixaPara && (
@@ -332,7 +340,7 @@ export default function Graduacao({ user }) {
                       )}
                       <span className={`badge ${RESULTADO[r.resultado].badge}`}>
                         {RESULTADO[r.resultado].curto}
-                        {r.resultado === 'apto' ? ` → ${faixaNome(r.faixaPara)}` : ''}
+                        {Number.isInteger(r.faixaPara) ? ` → ${faixaNome(r.faixaPara)}` : ''}
                         {r.novaTentativa ? ` · nova tentativa a partir de ${fmtDate(r.novaTentativa)}` : ''}
                       </span>
                       <span className="xs muted">por {r.por}</span>

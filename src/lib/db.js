@@ -535,6 +535,11 @@ export function nivelsModalidade(db, aluno) {
     .filter((t) => g[t.modalidade] != null && t.niveis[g[t.modalidade]])
     .map((t) => ({ modalidade: t.modalidade, icone: t.icone || '🎖️', nivel: g[t.modalidade], nome: t.niveis[g[t.modalidade]] }));
 }
+/**
+ * Faixa seguinte no exame de graduação. Neutra e Branca Ponta Vermelha valem o mesmo:
+ * da Neutra, quem é aprovado vai direto para a Branca (a Ponta Vermelha é para quem não passa).
+ */
+export const proximaFaixa = (idx) => (idx === 0 ? 2 : idx + 1);
 /** Taxa do exame para conquistar a faixa `idx` (tabela por faixa; sem valor na tabela, usa a taxa padrão) */
 export const taxasExame = (db) => db.config.taxasExame || TAXAS_EXAME_2026;
 export function taxaExameFaixa(db, idx) {

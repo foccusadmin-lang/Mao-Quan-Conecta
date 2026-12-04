@@ -17,31 +17,48 @@ const dataExtenso = (iso) => {
 };
 const cidadeDe = (filial) => ((filial?.cidade || '').split(/\s[-–—]\s|\s-|-\s|,/)[0] || 'Barueri').trim();
 
-/**
- * Lista de certificados do aluno: um por graduação conquistada (histórico + faixa atual),
- * a partir da 1ª graduação (faixa Branca). Neutra e Branca Ponta Vermelha são de ingresso.
- */
-export function certificadosDoAluno(db, aluno) {
-  if (!aluno) return [];
-  const PRIMEIRA = 2; // índice da faixa Branca (1ª graduação)
-  const hist = (aluno.historicoGraduacao || []).filter((h) => !h.modalidade && Number.isInteger(h.faixaIdx));
-  const idxs = new Set(hist.map((h) => h.faixaIdx).filter((i) => i >= PRIMEIRA && i <= aluno.faixaIdx));
-  if (aluno.faixaIdx >= PRIMEIRA) idxs.add(aluno.faixaIdx);
-  return [...idxs].sort((a, b) => a - b).map((idx) => certificadoDaFaixa(db, aluno, idx));
+const PRIMEIRA_CONCLUIDA = 2; // faixa Branca: a 1ª que dá certificado (Neutra e Branca Ponta Vermelha são de ingresso)
+
+/** Faixa que o aluno concluiu ao chegar na faixa `chegou` (pelo resultado do exame; da Neutra vai direto à Branca) */
+function faixaConcluida(aluno, chegou) {
+  const ex = [...(aluno.exames || [])].reverse().find((r) => r.resultado === 'apto' && r.faixaPara === chegou);
+  if (ex && Number.isInteger(ex.faixaDe)) return ex.faixaDe;
+  return chegou === 2 ? 0 : chegou - 1;
 }
 
 /**
- * Certificado de uma faixa específica do aluno (ex.: a faixa que ele concluiu no exame).
- * `extra` permite fixar a data e quem assina (ex.: data do exame e o professor que lançou o resultado).
+ * Lista de certificados do aluno: um por FAIXA CONCLUÍDA. Cada graduação conquistada (histórico + faixa atual)
+ * gera o certificado da faixa que o aluno deixou — ex.: passou de Cinza para Cinza Ponta Amarela → certificado da Cinza,
+ * com a data dessa graduação. A faixa atual ainda não foi concluída, então não tem certificado.
+ */
+export function certificadosDoAluno(db, aluno) {
+  if (!aluno) return [];
+  const hist = (aluno.historicoGraduacao || []).filter((h) => !h.modalidade && Number.isInteger(h.faixaIdx));
+  // Graduações conquistadas (só as que subiram de faixa e não passam da faixa atual)
+  const chegadas = new Set(hist.filter((h) => !(Number.isInteger(h.de) && h.de >= h.faixaIdx)).map((h) => h.faixaIdx).filter((i) => i <= aluno.faixaIdx));
+  chegadas.add(aluno.faixaIdx);
+  const porConcluida = new Map();
+  for (const chegou of [...chegadas].sort((a, b) => a - b)) {
+    const concluida = faixaConcluida(aluno, chegou);
+    if (concluida >= PRIMEIRA_CONCLUIDA && concluida < aluno.faixaIdx) porConcluida.set(concluida, chegou);
+  }
+  return [...porConcluida.entries()].sort((a, b) => a[0] - b[0]).map(([concluida, chegou]) => certificadoDaFaixa(db, aluno, concluida, { chave: chegou }));
+}
+
+/**
+ * Certificado da faixa CONCLUÍDA `idx`. `extra.chave` é a faixa conquistada nessa graduação (padrão: a seguinte),
+ * usada para achar a data no histórico e os ajustes salvos; `extra.data` / `extra.por` fixam data e quem assina
+ * (ex.: data do exame e o professor que lançou o resultado).
  */
 export function certificadoDaFaixa(db, aluno, idx, extra = {}) {
   const faixas = db.config.faixas || [];
   const filial = db.filiais.find((f) => f.id === aluno.filialId);
   const hist = (aluno.historicoGraduacao || []).filter((h) => !h.modalidade && Number.isInteger(h.faixaIdx));
   const profDaFilial = db.professores.find((p) => p.id === filial?.professorId);
-  const h = [...hist].reverse().find((x) => x.faixaIdx === idx);
+  const chave = extra.chave ?? (idx === 0 ? 2 : idx + 1);
+  const h = [...hist].reverse().find((x) => x.faixaIdx === chave);
   const f = faixas[idx] || {};
-  const aj = aluno.certificados?.[idx] || {}; // ajustes feitos pelo professor/Central
+  const aj = aluno.certificados?.[chave] || {}; // ajustes feitos pelo professor/Central (guardados pela graduação conquistada)
   const porNome = extra.por || h?.por;
   const aprovador = porNome && db.professores.find((p) => p.nome?.trim().toLowerCase() === porNome.trim().toLowerCase());
   const escolhido = aj.professorId && db.professores.find((p) => p.id === aj.professorId);
@@ -49,6 +66,7 @@ export function certificadoDaFaixa(db, aluno, idx, extra = {}) {
   return {
     id: `${aluno.id}-${idx}`,
     faixaIdx: idx,
+    chave, // graduação conquistada (onde ficam os ajustes deste certificado)
     ordem: idx - 1,
     faixa: f.nome || '—',
     fase: f.nivel || '',
@@ -59,7 +77,7 @@ export function certificadoDaFaixa(db, aluno, idx, extra = {}) {
     aluno: aluno.nome,
     documento: aluno.cpf ? { tipo: 'CPF', numero: maskCPF(aluno.cpf) } : aluno.rg ? { tipo: 'RG', numero: maskRG(aluno.rg) } : null,
     professor: prof ? { nome: prof.nome?.trim(), titulo: prof.titulo || 'Laoshi' } : porNome ? { nome: porNome, titulo: '' } : null,
-    atual: idx === aluno.faixaIdx,
+    atual: chave === aluno.faixaIdx, // o certificado mais recente (da faixa que o aluno acabou de concluir)
   };
 }
 

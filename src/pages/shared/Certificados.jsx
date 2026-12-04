@@ -33,13 +33,13 @@ function ListaCertificados({ db: db0, aluno, liberado = true, motivo, podeAjusta
   const [sel, setSel] = useState(null);
   const atual = lista.find((c) => c.id === sel) || lista.at(-1);
   if (!lista.length)
-    return <Empty icon="📜">O primeiro certificado é emitido na <b>1ª graduação (faixa Branca)</b>. Graduação atual: {db.config.faixas[aluno.faixaIdx]?.nome || '—'}.</Empty>;
+    return <Empty icon="📜">O certificado é da <b>faixa concluída</b>: o primeiro sai quando o aluno conclui a faixa Branca (ao ser aprovado para a próxima). Faixa atual: {db.config.faixas[aluno.faixaIdx]?.nome || '—'}.</Empty>;
   return (
     <div className="col">
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         {lista.map((c) => (
           <button key={c.id} type="button" className={`btn sm ${c.id === atual.id ? '' : 'ghost'}`} onClick={() => setSel(c.id)} title={`Emitido em ${fmtDate(c.data)}`}>
-            {c.ordem}ª · {c.faixa}{c.atual ? ' (atual)' : ''}
+            {c.ordem}ª · {c.faixa}{c.atual ? ' (mais recente)' : ''}
           </button>
         ))}
       </div>
@@ -62,8 +62,9 @@ function AjusteCertificado({ aluno, c, professores, user }) {
       const x = d.alunos.find((a) => a.id === aluno.id);
       if (!x) return;
       const todos = { ...(x.certificados || {}) };
-      if (limpar) delete todos[c.faixaIdx];
-      else todos[c.faixaIdx] = { data, cidade: cidade.trim(), professorId: professorId || null, por: user.nome, em: new Date().toISOString() };
+      const k = c.chave ?? c.faixaIdx; // ajustes ficam guardados pela graduação conquistada
+      if (limpar) delete todos[k];
+      else todos[k] = { data, cidade: cidade.trim(), professorId: professorId || null, por: user.nome, em: new Date().toISOString() };
       x.certificados = todos;
       if (!Object.keys(todos).length) delete x.certificados;
     });
@@ -157,8 +158,9 @@ export default function Certificados({ user }) {
         for (const x of selecionados) {
           const al = d.alunos.find((y) => y.id === x.a.id);
           if (!al) continue;
-          const atual = al.certificados?.[x.ultimo.faixaIdx] || {};
-          al.certificados = { ...(al.certificados || {}), [x.ultimo.faixaIdx]: { ...atual, data: dataImpressa, por: user.nome, em: agora } };
+          const k = x.ultimo.chave ?? x.ultimo.faixaIdx;
+          const atual = al.certificados?.[k] || {};
+          al.certificados = { ...(al.certificados || {}), [k]: { ...atual, data: dataImpressa, por: user.nome, em: agora } };
         }
       });
     }
