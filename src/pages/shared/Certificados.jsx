@@ -101,6 +101,35 @@ function AjusteCertificado({ aluno, c, professores, user }) {
   );
 }
 
+/** Anterior / próximo: percorre os alunos da lista atual (filial, busca e filtros) que têm certificado */
+function NavegaCertificados({ lista, atual, onIr }) {
+  const i = lista.findIndex((x) => x.a.id === atual);
+  const ant = i > 0 ? lista[i - 1] : null;
+  const prox = i >= 0 && i < lista.length - 1 ? lista[i + 1] : null;
+  // Setas do teclado (← →), fora de campos de texto
+  useEffect(() => {
+    const k = (e) => {
+      if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft' && ant) onIr(ant.a.id);
+      if (e.key === 'ArrowRight' && prox) onIr(prox.a.id);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [ant?.a.id, prox?.a.id]);
+  if (i < 0 || lista.length < 2) return null;
+  return (
+    <div className="row between mb" style={{ gap: 8, flexWrap: 'nowrap' }}>
+      <button type="button" className="btn sm ghost" disabled={!ant} onClick={() => onIr(ant.a.id)} title={ant ? `Anterior: ${ant.a.nome}` : ''} style={{ maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        ‹ Anterior{ant ? ` · ${ant.a.nome.split(' ')[0]}` : ''}
+      </button>
+      <span className="small muted" style={{ whiteSpace: 'nowrap' }}>{i + 1} de {lista.length}</span>
+      <button type="button" className="btn sm" disabled={!prox} onClick={() => onIr(prox.a.id)} title={prox ? `Próximo: ${prox.a.nome}` : ''} style={{ maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        Próximo{prox ? ` · ${prox.a.nome.split(' ')[0]}` : ''} ›
+      </button>
+    </div>
+  );
+}
+
 export default function Certificados({ user }) {
   const isAluno = user.role === 'aluno';
   const db = useDbComAssinaturas(isAluno ? user.filialId : null);
@@ -247,7 +276,12 @@ export default function Certificados({ user }) {
         ); })}
       </Card>
       <Modal open={!!aluno} onClose={() => setAberto(null)} title={`📜 Certificados — ${aluno?.nome || ''}`} wide>
-        {aluno && <ListaCertificados db={db} aluno={aluno} podeAjustar user={user} />}
+        {aluno && (
+          <>
+            <NavegaCertificados lista={comCert} atual={aluno.id} onIr={setAberto} />
+            <ListaCertificados key={aluno.id} db={db} aluno={aluno} podeAjustar user={user} />
+          </>
+        )}
       </Modal>
     </>
   );
