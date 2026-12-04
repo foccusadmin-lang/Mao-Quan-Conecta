@@ -23,38 +23,44 @@ const cidadeDe = (filial) => ((filial?.cidade || '').split(/\s[-–—]\s|\s-|-\
  */
 export function certificadosDoAluno(db, aluno) {
   if (!aluno) return [];
-  const faixas = db.config.faixas || [];
   const PRIMEIRA = 2; // índice da faixa Branca (1ª graduação)
-  const filial = db.filiais.find((f) => f.id === aluno.filialId);
   const hist = (aluno.historicoGraduacao || []).filter((h) => !h.modalidade && Number.isInteger(h.faixaIdx));
   const idxs = new Set(hist.map((h) => h.faixaIdx).filter((i) => i >= PRIMEIRA && i <= aluno.faixaIdx));
   if (aluno.faixaIdx >= PRIMEIRA) idxs.add(aluno.faixaIdx);
+  return [...idxs].sort((a, b) => a - b).map((idx) => certificadoDaFaixa(db, aluno, idx));
+}
+
+/**
+ * Certificado de uma faixa específica do aluno (ex.: a faixa que ele concluiu no exame).
+ * `extra` permite fixar a data e quem assina (ex.: data do exame e o professor que lançou o resultado).
+ */
+export function certificadoDaFaixa(db, aluno, idx, extra = {}) {
+  const faixas = db.config.faixas || [];
+  const filial = db.filiais.find((f) => f.id === aluno.filialId);
+  const hist = (aluno.historicoGraduacao || []).filter((h) => !h.modalidade && Number.isInteger(h.faixaIdx));
   const profDaFilial = db.professores.find((p) => p.id === filial?.professorId);
-  return [...idxs]
-    .sort((a, b) => a - b)
-    .map((idx) => {
-      const h = [...hist].reverse().find((x) => x.faixaIdx === idx);
-      const f = faixas[idx] || {};
-      const aj = aluno.certificados?.[idx] || {}; // ajustes feitos pelo professor/Central
-      const aprovador = h?.por && db.professores.find((p) => p.nome?.trim().toLowerCase() === h.por.trim().toLowerCase());
-      const escolhido = aj.professorId && db.professores.find((p) => p.id === aj.professorId);
-      const prof = escolhido || aprovador || profDaFilial;
-      return {
-        id: `${aluno.id}-${idx}`,
-        faixaIdx: idx,
-        ordem: idx - 1,
-        faixa: f.nome || '—',
-        fase: f.nivel || '',
-        data: aj.data || h?.data || aluno.aprovadoEm || aluno.criadoEm || new Date().toISOString(),
-        cidade: aj.cidade || cidadeDe(filial),
-        ajustado: !!(aj.data || aj.cidade || aj.professorId),
-        professorId: prof?.id || null,
-        aluno: aluno.nome,
-        documento: aluno.cpf ? { tipo: 'CPF', numero: maskCPF(aluno.cpf) } : aluno.rg ? { tipo: 'RG', numero: maskRG(aluno.rg) } : null,
-        professor: prof ? { nome: prof.nome?.trim(), titulo: prof.titulo || 'Laoshi' } : h?.por ? { nome: h.por, titulo: '' } : null,
-        atual: idx === aluno.faixaIdx,
-      };
-    });
+  const h = [...hist].reverse().find((x) => x.faixaIdx === idx);
+  const f = faixas[idx] || {};
+  const aj = aluno.certificados?.[idx] || {}; // ajustes feitos pelo professor/Central
+  const porNome = extra.por || h?.por;
+  const aprovador = porNome && db.professores.find((p) => p.nome?.trim().toLowerCase() === porNome.trim().toLowerCase());
+  const escolhido = aj.professorId && db.professores.find((p) => p.id === aj.professorId);
+  const prof = escolhido || aprovador || profDaFilial;
+  return {
+    id: `${aluno.id}-${idx}`,
+    faixaIdx: idx,
+    ordem: idx - 1,
+    faixa: f.nome || '—',
+    fase: f.nivel || '',
+    data: extra.data || aj.data || h?.data || aluno.aprovadoEm || aluno.criadoEm || new Date().toISOString(),
+    cidade: aj.cidade || cidadeDe(filial),
+    ajustado: !!(aj.data || aj.cidade || aj.professorId),
+    professorId: prof?.id || null,
+    aluno: aluno.nome,
+    documento: aluno.cpf ? { tipo: 'CPF', numero: maskCPF(aluno.cpf) } : aluno.rg ? { tipo: 'RG', numero: maskRG(aluno.rg) } : null,
+    professor: prof ? { nome: prof.nome?.trim(), titulo: prof.titulo || 'Laoshi' } : porNome ? { nome: porNome, titulo: '' } : null,
+    atual: idx === aluno.faixaIdx,
+  };
 }
 
 const P = (v) => `${(v / W) * 100}cqw`; // medida do modelo (px em 2000) → proporcional à largura

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useDB, setDB, notify, professorVeAluno, frequencia, filialNome, taxaExameFaixa } from '../../lib/db';
 import { uid, todayISO, addDays, fmtDate, brl } from '../../lib/utils';
 import { PageHead, Card, Avatar, Faixa, Tabs, useConfirm, toast, Empty, Search } from '../../components/ui';
+import { certificadoDaFaixa, certificadosEmLote } from '../../components/Certificado';
 
 // Resultado do exame de graduação
 const RESULTADO = {
@@ -30,6 +31,8 @@ export default function Graduacao({ user }) {
   const ultimoExame = [...exames].reverse().find((e) => e.data <= hoje);
   const [vencimento, setVencimento] = useState(() => (proximoExame ? [addDays(proximoExame.data, -2), hoje].sort()[1] : addDays(hoje, 7)));
   const [dataExame, setDataExame] = useState(() => ultimoExame?.data || hoje); // data do exame cujo resultado está sendo lançado
+  const [foraDaImpressao, setForaDaImpressao] = useState(() => new Set()); // aprovados desmarcados da impressão
+  const [gerando, setGerando] = useState('');
 
   if (!isAdmin && !user.filialId) return <Empty icon="🏯">Você ainda não foi vinculado a uma filial.</Empty>;
 
@@ -156,6 +159,23 @@ export default function Graduacao({ user }) {
     setTab('resultado');
     toast(`Lance o resultado de ${a.nome.split(' ')[0]} em “Resultado do exame”.`);
   };
+  // Certificados dos aprovados neste exame: o certificado é da faixa que o aluno CONCLUIU (a de saída),
+  // com a data do exame. Neutra e Branca Ponta Vermelha são faixas de ingresso (sem certificado).
+  const PRIMEIRA_COM_CERTIFICADO = 2;
+  const aprovados = alunos.map((a) => ({ a, r: resultadoDe(a) })).filter((x) => x.r?.resultado === 'apto');
+  const comCertificado = aprovados.filter((x) => x.r.faixaDe >= PRIMEIRA_COM_CERTIFICADO);
+  const paraImprimir = comCertificado.filter((x) => !foraDaImpressao.has(x.a.id));
+  const imprimirCertificados = async (formato) => {
+    if (!paraImprimir.length) return toast('Nenhum aprovado selecionado.');
+    setGerando('Preparando…');
+    try {
+      await certificadosEmLote(paraImprimir.map((x) => certificadoDaFaixa(db, x.a, x.r.faixaDe, { data: x.r.data, por: x.r.por })), formato, (i, n) => setGerando(`Gerando ${i} de ${n}…`));
+    } catch (e) {
+      toast('Falha ao gerar: ' + e.message);
+    } finally {
+      setGerando('');
+    }
+  };
   const propostas = alunos.filter((a) => a.propostaGraduacao && !a.propostaGraduacao.decidida);
   const comResultado = alunos.filter((a) => resultadoDe(a));
 
@@ -257,6 +277,24 @@ export default function Graduacao({ user }) {
               <li><b style={{ color: RESULTADO.reforco.cor }}>Necessita reforço</b>: continua na mesma graduação; pode fazer uma 2ª chamada ou o próximo exame depois de {MESES_NOVA_TENTATIVA} meses.</li>
             </ul>
           </Card>
+          <Card title={`📜 Certificados dos aprovados — exame de ${fmtDate(dataExame)}`} className="mb">
+            <p className="small muted" style={{ marginTop: 0 }}>Cada certificado sai com a <b>faixa que o aluno concluiu</b> (a de saída — ex.: Cinza → Cinza Ponta Amarela imprime a conclusão da Cinza) e a data do exame. Desmarque na lista quem não deve ser impresso.</p>
+            {aprovados.length === 0 ? (
+              <div className="small muted">Nenhum aprovado lançado para esta data.</div>
+            ) : (
+              <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                {gerando ? (
+                  <span className="small muted">⏳ {gerando}</span>
+                ) : (
+                  <>
+                    <button className="btn" disabled={!paraImprimir.length} onClick={() => imprimirCertificados('print')}>🖨 Imprimir certificados ({paraImprimir.length})</button>
+                    <button className="btn ghost" disabled={!paraImprimir.length} onClick={() => imprimirCertificados('pdf')}>⬇ PDF</button>
+                  </>
+                )}
+                {aprovados.length > comCertificado.length && <span className="xs muted">{aprovados.length - comCertificado.length} aprovado(s) saindo de faixa de ingresso (Neutra / Branca Ponta Vermelha) não têm certificado.</span>}
+              </div>
+            )}
+          </Card>
           <Card>
             {alunos.length === 0 && <Empty>Nenhum aluno ativo.</Empty>}
             {alunos.map((a) => {
@@ -287,6 +325,11 @@ export default function Graduacao({ user }) {
                   </div>
                   {r ? (
                     <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      {r.resultado === 'apto' && r.faixaDe >= PRIMEIRA_COM_CERTIFICADO && (
+                        <label className="check xs" title="Incluir na impressão de certificados">
+                          <input type="checkbox" checked={!foraDaImpressao.has(a.id)} onChange={() => setForaDaImpressao((s) => { const n = new Set(s); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n; })} /> 📜 imprimir ({faixaNome(r.faixaDe)})
+                        </label>
+                      )}
                       <span className={`badge ${RESULTADO[r.resultado].badge}`}>
                         {RESULTADO[r.resultado].curto}
                         {r.resultado === 'apto' ? ` → ${faixaNome(r.faixaPara)}` : ''}
