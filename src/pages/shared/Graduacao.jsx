@@ -124,15 +124,22 @@ export default function Graduacao({ user }) {
   };
 
   // Desfazer o resultado do exame (se foi aprovado, a faixa volta para a anterior)
+  // Se a faixa foi corrigida na ficha depois do exame, a faixa atual fica como está: sai só o resultado
+  // (e a graduação registrada por esta aprovação, para não sobrar certificado dela).
   const desfazer = (a, r) => {
-    const voltaFaixa = r.resultado === 'apto' && a.faixaIdx === r.faixaPara;
-    if (r.resultado === 'apto' && !voltaFaixa) return toast('A faixa deste aluno já mudou depois deste exame: corrija pela ficha do aluno.');
-    ask(`Desfazer o resultado (${RESULTADO[r.resultado].curto}) de ${a.nome}?${voltaFaixa ? ` A faixa volta para ${faixaNome(r.faixaDe)}.` : ''}`, () => {
+    const aprovado = r.resultado === 'apto';
+    const voltaFaixa = aprovado && a.faixaIdx === r.faixaPara;
+    const mudouDepois = aprovado && !voltaFaixa;
+    ask(
+      `Desfazer o resultado (${RESULTADO[r.resultado].curto}) de ${a.nome}?` +
+        (voltaFaixa ? ` A faixa volta para ${faixaNome(r.faixaDe)}.` : '') +
+        (mudouDepois ? ` A faixa foi alterada na ficha depois deste exame e continua ${faixaNome(a.faixaIdx)}.` : ''),
+      () => {
       setDB((d) => {
         const x = d.alunos.find((y) => y.id === a.id);
         x.exames = (x.exames || []).filter((y) => y.id !== r.id);
-        if (voltaFaixa) {
-          x.faixaIdx = r.faixaDe;
+        if (aprovado) {
+          if (voltaFaixa) x.faixaIdx = r.faixaDe;
           const hist = [...(x.historicoGraduacao || [])];
           const i = hist.map((h) => h.exame && h.data === r.data && h.faixaIdx === r.faixaPara).lastIndexOf(true);
           if (i >= 0) hist.splice(i, 1);
@@ -267,6 +274,9 @@ export default function Graduacao({ user }) {
                       <Faixa idx={de} /> → <Faixa idx={de + 1} />
                       {isAdmin && <span>· {filialNome(db, a.filialId)}</span>}
                     </div>
+                    {r?.resultado === 'apto' && a.faixaIdx !== r.faixaPara && (
+                      <div className="xs" style={{ color: '#b45309', marginTop: 2 }}>⚠️ Faixa alterada na ficha depois deste exame — agora {faixaNome(a.faixaIdx)}. Use “Desfazer” para tirar este resultado.</div>
+                    )}
                     {!r && (
                       <div className="xs" style={{ marginTop: 2 }}>
                         {taxa?.status === 'pago' ? <span style={{ color: 'var(--ok)' }}>✓ Taxa paga</span> : taxa ? <span style={{ color: '#b45309' }}>Taxa liberada, não paga</span> : <span className="muted">Taxa não liberada</span>}
