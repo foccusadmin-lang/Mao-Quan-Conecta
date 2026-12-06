@@ -63,6 +63,16 @@ export default function Graduacao({ user }) {
     });
     toast(alvo.length === 1 ? `Taxa liberada para ${alvo[0].nome.split(' ')[0]}.` : `${alvo.length} taxas de exame liberadas.`);
   };
+  // Desfazer a liberação (liberada por engano): só enquanto não foi paga e não tem comprovante enviado
+  const podeDesfazerTaxa = (t) => t && t.status === 'pendente' && !t.comprovantes?.length && t.analise !== 'enviado';
+  const desfazerTaxa = (a, t) =>
+    ask(`Desfazer a liberação da taxa de exame de ${a.nome} (${t.descricao}, ${brl(t.valor)})? A cobrança sai do app do aluno.`, () => {
+      setDB((d) => {
+        d.pagamentos = d.pagamentos.filter((p) => p.id !== t.id);
+        notify(d, a.id, 'Taxa de exame cancelada', `A cobrança "${t.descricao}" (${brl(t.valor)}) foi cancelada pelo professor. Desconsidere-a.`);
+      });
+      toast('Liberação da taxa desfeita.');
+    }, 'Desfazer');
   const liberarUma = (a) =>
     ask(`Liberar a taxa de exame de ${a.nome} (${proxima(a)?.nome}): ${brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}, vencimento ${fmtDate(vencimento)}?`, () => liberarTaxas([a]), 'Liberar taxa');
   const grupos = Object.values(
@@ -249,7 +259,14 @@ export default function Graduacao({ user }) {
                     </div>
                   </div>
                   {taxa ? (
-                    <span className={`badge ${taxa.status === 'pago' ? 'ok' : 'warn'}`}>{taxa.status === 'pago' ? `✓ Taxa paga · ${brl(taxa.valor)}` : `Taxa liberada · ${brl(taxa.valor)} · vence ${fmtDate(taxa.vencimento)}`}</span>
+                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      <span className={`badge ${taxa.status === 'pago' ? 'ok' : 'warn'}`}>{taxa.status === 'pago' ? `✓ Taxa paga · ${brl(taxa.valor)}` : `Taxa liberada · ${brl(taxa.valor)} · vence ${fmtDate(taxa.vencimento)}`}</span>
+                      {podeDesfazerTaxa(taxa) ? (
+                        <button type="button" className="btn sm ghost" title="Cancela esta cobrança (liberada por engano)" onClick={() => desfazerTaxa(a, taxa)}>↺ Desfazer</button>
+                      ) : taxa.status === 'pendente' ? (
+                        <span className="xs muted" title="Já tem comprovante enviado: confira no Financeiro">comprovante enviado</span>
+                      ) : null}
+                    </div>
                   ) : proxima(a) ? (
                     <button className="btn sm dark" title={`Taxa para ${proxima(a)?.nome}`} onClick={() => liberarUma(a)}>💳 Liberar taxa · {brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}</button>
                   ) : (
