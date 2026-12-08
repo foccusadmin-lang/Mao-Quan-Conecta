@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useDB, setDB, situacaoAluno, filialNome, professorVeAluno } from '../../lib/db';
+import { useDB, setDB, situacaoAluno, filialNome, professorVeAluno, aplicarDoServidor } from '../../lib/db';
 import { supabase } from '../../lib/supabase';
-import { fmtDate } from '../../lib/utils';
+import { fmtDate, todayISO } from '../../lib/utils';
 import { PageHead, Card, Avatar, Faixa, Empty, Search, Modal, Field, toast } from '../../components/ui';
-import { certificadosDoAluno, CertificadoComAcoes, certificadosEmLote } from '../../components/Certificado';
+import { certificadosDoAluno, CertificadoComAcoes, certificadosEmLote, graduacoesSemCertificado } from '../../components/Certificado';
 
 /** O aluno não lê o cadastro de professores: busca só nome/título para a assinatura */
 function useDbComAssinaturas(filialId) {
@@ -32,8 +32,14 @@ function ListaCertificados({ db: db0, aluno, liberado = true, motivo, podeAjusta
   const lista = certificadosDoAluno(db, aluno);
   const [sel, setSel] = useState(null);
   const atual = lista.find((c) => c.id === sel) || lista.at(-1);
+  const anterior = <CertificadoAnterior db={db} aluno={aluno} onPronto={(idx) => setSel(`${aluno.id}-${idx}`)} />;
   if (!lista.length)
-    return <Empty icon="📜">O certificado é da <b>faixa concluída</b>: o primeiro sai quando o aluno conclui a faixa Branca (ao ser aprovado para a próxima). Faixa atual: {db.config.faixas[aluno.faixaIdx]?.nome || '—'}.</Empty>;
+    return (
+      <div className="col">
+        <Empty icon="📜">O certificado é da <b>faixa concluída</b>: o primeiro sai quando o aluno conclui a faixa Branca (ao ser aprovado para a próxima). Faixa atual: {db.config.faixas[aluno.faixaIdx]?.nome || '—'}.</Empty>
+        {anterior}
+      </div>
+    );
   return (
     <div className="col">
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -43,8 +49,87 @@ function ListaCertificados({ db: db0, aluno, liberado = true, motivo, podeAjusta
           </button>
         ))}
       </div>
+      {anterior}
+      {atual.anterior && <RemoverAnterior aluno={aluno} c={atual} souAluno={!podeAjustar} onRemovido={() => setSel(null)} />}
       {podeAjustar && <AjusteCertificado key={atual.id} aluno={aluno} c={atual} professores={profsFilial} user={user} />}
       <CertificadoComAcoes key={atual.id + (atual.ajustado ? 'a' : '')} c={atual} liberado={liberado} motivo={motivo} />
+    </div>
+  );
+}
+
+/**
+ * ➕ Certificado anterior: para quem entrou no app já graduado. Escolhe a graduação (faixas abaixo da atual,
+ * a partir da Branca, que ainda não têm certificado) e a data — o certificado é gerado com essa data.
+ * Aluno, professor da filial e Central podem registrar (o servidor confere).
+ */
+function CertificadoAnterior({ db, aluno, onPronto }) {
+  const faltam = graduacoesSemCertificado(db, aluno);
+  const [aberto, setAberto] = useState(false);
+  const [faixa, setFaixa] = useState('');
+  const [data, setData] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  if (!faltam.length) return null;
+  const salvar = async () => {
+    if (faixa === '') return toast('Escolha a graduação.');
+    if (!data) return toast('Informe a data do certificado.');
+    setSalvando(true);
+    const { data: novo, error } = await supabase.rpc('mq_certificado_anterior', { p_aluno: aluno.id, p_faixa: +faixa, p_data: data, p_remover: false });
+    setSalvando(false);
+    if (error) return toast('Não foi possível registrar: ' + error.message);
+    aplicarDoServidor('alunos', aluno.id, novo);
+    toast(`Certificado da faixa ${db.config.faixas[+faixa]?.nome} gerado.`);
+    onPronto?.(+faixa);
+    setFaixa('');
+    setData('');
+    setAberto(false);
+  };
+  if (!aberto)
+    return (
+      <div className="row between" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <span className="xs muted">Faltam certificados de graduações anteriores? ({faltam.length} sem certificado)</span>
+        <button type="button" className="btn sm ghost" onClick={() => setAberto(true)}>➕ Adicionar certificado anterior</button>
+      </div>
+    );
+  return (
+    <div className="card" style={{ background: '#faf8f6', padding: 12 }}>
+      <b className="small">➕ Adicionar certificado de uma graduação anterior</b>
+      <p className="xs muted" style={{ margin: '4px 0 8px' }}>Para quem já era graduado antes de usar o app. O certificado sai com a graduação e a data escolhidas.</p>
+      <div className="form-grid">
+        <Field label="Graduação concluída">
+          <select value={faixa} onChange={(e) => setFaixa(e.target.value)}>
+            <option value="">Escolha…</option>
+            {faltam.map((i) => <option key={i} value={i}>{i - 1}ª graduação · {db.config.faixas[i]?.nome}</option>)}
+          </select>
+        </Field>
+        <Field label="Data do certificado"><input type="date" value={data} max={todayISO()} onChange={(e) => setData(e.target.value)} /></Field>
+      </div>
+      <div className="row mt">
+        <button type="button" className="btn" disabled={salvando} onClick={salvar}>{salvando ? 'Gerando…' : 'Gerar certificado'}</button>
+        <button type="button" className="btn ghost" onClick={() => setAberto(false)}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
+/** Remove um certificado anterior registrado à mão (o aluno só remove os que ele mesmo registrou) */
+function RemoverAnterior({ aluno, c, souAluno, onRemovido }) {
+  const [ocupado, setOcupado] = useState(false);
+  const r = c.anterior;
+  const pode = !souAluno || r.papel === 'aluno';
+  const remover = async () => {
+    if (!window.confirm(`Remover o certificado anterior da faixa ${c.faixa}?`)) return;
+    setOcupado(true);
+    const { data: novo, error } = await supabase.rpc('mq_certificado_anterior', { p_aluno: aluno.id, p_faixa: c.faixaIdx, p_data: null, p_remover: true });
+    setOcupado(false);
+    if (error) return toast('Não foi possível remover: ' + error.message);
+    aplicarDoServidor('alunos', aluno.id, novo);
+    toast('Certificado anterior removido.');
+    onRemovido?.();
+  };
+  return (
+    <div className="row between" style={{ flexWrap: 'wrap', gap: 6 }}>
+      <span className="xs muted">📎 Certificado anterior registrado por {r.por || '—'}{r.em ? ` em ${fmtDate(r.em)}` : ''}.</span>
+      {pode && <button type="button" className="btn sm ghost" disabled={ocupado} onClick={remover}>Remover</button>}
     </div>
   );
 }
@@ -271,7 +356,13 @@ export default function Certificados({ user }) {
               <div className="xs muted">{filialNome(db, a.filialId)} · <Faixa idx={a.faixaIdx} />{ultimo && ` · certificado de ${fmtDate(ultimo.data)}`}</div>
             </div>
             <span className={`badge ${n ? 'ok' : ''}`}>{n ? `📜 ${n} certificado(s)` : 'Sem certificado ainda'}</span>
-            <button className="btn sm" disabled={!n} onClick={() => setAberto(a.id)}>Ver certificados</button>
+            {n ? (
+              <button className="btn sm" onClick={() => setAberto(a.id)}>Ver certificados</button>
+            ) : graduacoesSemCertificado(db, a).length ? (
+              <button className="btn sm ghost" title="Registrar certificados de graduações anteriores" onClick={() => setAberto(a.id)}>➕ Certificado anterior</button>
+            ) : (
+              <button className="btn sm" disabled>Ver certificados</button>
+            )}
           </div>
         ); })}
       </Card>

@@ -275,7 +275,7 @@ function AlunoModal({ id, user, onClose, ask }) {
   const gravar = (comFaixa = true) => {
     const ref = baseFicha.current;
     const mudados = [...new Set([...Object.keys(f), ...Object.keys(ref)])].filter((k) => JSON.stringify(f[k]) !== JSON.stringify(ref[k]));
-    const NAO_DA_FICHA = ['gradModalidades', 'fotoDefinida', 'faixaIdx', 'tecnico', 'historicoGraduacao', 'inscritoExame', 'plano', 'isentoPor', 'isentoMotivo', 'justificativas', 'mensalidadePersonalizada', 'historicoMensalidade'];
+    const NAO_DA_FICHA = ['gradModalidades', 'fotoDefinida', 'faixaIdx', 'tecnico', 'historicoGraduacao', 'inscritoExame', 'plano', 'isentoPor', 'isentoMotivo', 'justificativas', 'mensalidadePersonalizada', 'historicoMensalidade', 'certificadosAnteriores', 'exames'];
     setDB((d) => {
       const x = d.alunos.find((y) => y.id === id);
       const antes = x.atleta?.ativo;

@@ -43,7 +43,21 @@ export function certificadosDoAluno(db, aluno) {
     const concluida = faixaConcluida(aluno, chegou);
     if (concluida >= PRIMEIRA_CONCLUIDA && concluida < aluno.faixaIdx) porConcluida.set(concluida, chegou);
   }
-  return [...porConcluida.entries()].sort((a, b) => a[0] - b[0]).map(([concluida, chegou]) => certificadoDaFaixa(db, aluno, concluida, { chave: chegou }));
+  const lista = [...porConcluida.entries()].map(([concluida, chegou]) => certificadoDaFaixa(db, aluno, concluida, { chave: chegou }));
+  // Certificados de graduações anteriores registradas à mão (aluno que entrou já graduado): faixa e data informadas
+  for (const r of aluno.certificadosAnteriores || []) {
+    if (r.faixaIdx < PRIMEIRA_CONCLUIDA || r.faixaIdx >= aluno.faixaIdx || porConcluida.has(r.faixaIdx)) continue;
+    lista.push({ ...certificadoDaFaixa(db, aluno, r.faixaIdx, { chave: `ant-${r.faixaIdx}`, data: aluno.certificados?.[`ant-${r.faixaIdx}`]?.data || r.data }), anterior: r });
+  }
+  return lista.sort((a, b) => a.faixaIdx - b.faixaIdx);
+}
+
+/** Graduações anteriores à faixa atual (a partir da Branca) que ainda não têm certificado */
+export function graduacoesSemCertificado(db, aluno) {
+  const tem = new Set(certificadosDoAluno(db, aluno).map((c) => c.faixaIdx));
+  const out = [];
+  for (let i = PRIMEIRA_CONCLUIDA; i < (aluno?.faixaIdx ?? 0); i++) if (!tem.has(i)) out.push(i);
+  return out;
 }
 
 /**
