@@ -399,9 +399,27 @@ async function identificar() {
   auth = { status: 'pronto', email };
   emit();
   if (session.role !== 'aluno') {
-    rotinaFinanceira();
-    rotinaTimer = setInterval(rotinaFinanceira, 60 * 60 * 1000);
+    rotinaFinanceira(); // logo depois de carregar tudo: dados frescos
+    ultimaRotina = Date.now();
+    rotinaTimer = setInterval(rotinaComDadosFrescos, 60 * 60 * 1000);
   }
+}
+
+/**
+ * Rotina financeira só com o app na tela e com os dados recém-buscados do servidor.
+ * Um aparelho esquecido aberto (aba em segundo plano, computador que dormiu) pode perder o tempo real;
+ * rodar a rotina com dados velhos regravava cobranças antigas por cima — ex.: um pagamento já
+ * confirmado voltava a "pendente".
+ */
+let ultimaRotina = 0;
+async function rotinaComDadosFrescos() {
+  if (document.visibilityState !== 'visible' || !sessaoSupabase || !session || session.role === 'aluno') return;
+  try {
+    await flush();
+    await carregarTudo();
+    rotinaFinanceira();
+    ultimaRotina = Date.now();
+  } catch {}
 }
 
 async function processarSessao(s) {
@@ -467,8 +485,11 @@ supabase.auth.onAuthStateChange((evento, s) => {
 });
 
 // Ao voltar para o app (aba/tela reaberta), busca o que mudou enquanto estava fora
+// (e, se a rotina financeira ficou mais de 1 h sem rodar enquanto estava fora, roda agora — já com os dados novos)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && sessaoSupabase && auth.status === 'pronto') flush().then(carregarTudo).catch(() => {});
+  if (document.visibilityState !== 'visible' || !sessaoSupabase || auth.status !== 'pronto') return;
+  if (session && session.role !== 'aluno' && Date.now() - ultimaRotina > 60 * 60 * 1000) rotinaComDadosFrescos();
+  else flush().then(carregarTudo).catch(() => {});
 });
 
 // ---------- Notificações ----------
