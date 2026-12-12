@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react';
-import { useDB, setDB, replaceDB, DEPARTAMENTOS_PADRAO, feriadosNacionais } from '../../lib/db';
+import { useDB, setDB, replaceDB, DEPARTAMENTOS_PADRAO, feriadosNacionais, proximaFaixa } from '../../lib/db';
 import { uid, brl, todayISO, fmtDate } from '../../lib/utils';
 import { PageHead, Card, Field, Inp, toast, useConfirm, faixaFundo, useAutoSalvar, BarraSalvar } from '../../components/ui';
 import { FAIXAS_PADRAO, NIVEIS, TAXAS_EXAME_2026, GRAD_MODALIDADES_PADRAO } from '../../lib/seed';
@@ -184,14 +184,14 @@ export default function Config() {
         </Card>
 
         <Card title="🎖️ Taxa de exame de faixa">
-          <p className="xs muted" style={{ marginTop: 0 }}>Valor cobrado no exame para conquistar cada faixa. Faixas sem valor usam a taxa padrão ({brl(+c.taxaExame || 0)}).</p>
+          <p className="xs muted" style={{ marginTop: 0 }}>Taxa de <b>conclusão</b> de cada faixa: quem está na faixa paga o valor dela no exame para ir à faixa seguinte (ex.: Azul Ponta Vermelha → Vermelha paga o valor da Azul Ponta Vermelha). Faixas sem valor usam a taxa padrão ({brl(+c.taxaExame || 0)}).</p>
           {c.faixas.map((f, i) => {
-            if (i === 0) return null;
+            const prox = c.faixas[proximaFaixa(i)];
             const tabela = c.taxasExame || TAXAS_EXAME_2026;
             return (
               <div key={i} className="row mb" style={{ gap: 8, flexWrap: 'nowrap' }}>
                 <span className="faixa"><i style={{ background: faixaFundo(f), width: 34, height: 12 }} /></span>
-                <span className="grow small" style={{ fontWeight: 600 }}>{f.nome}</span>
+                <span className="grow small" style={{ fontWeight: 600 }}>{f.nome}{prox && <span className="xs muted" style={{ fontWeight: 400, display: 'block' }}>→ {prox.nome}</span>}</span>
                 <span className="small muted">R$</span>
                 <input
                   type="number"

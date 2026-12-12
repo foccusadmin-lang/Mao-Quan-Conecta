@@ -561,11 +561,28 @@ export function nivelsModalidade(db, aluno) {
  * da Neutra, quem é aprovado vai direto para a Branca (a Ponta Vermelha é para quem não passa).
  */
 export const proximaFaixa = (idx) => (idx === 0 ? 2 : idx + 1);
-/** Taxa do exame para conquistar a faixa `idx` (tabela por faixa; sem valor na tabela, usa a taxa padrão) */
+/**
+ * Taxa do exame de CONCLUSÃO da faixa atual `idxAtual` (quem está na Azul Ponta Vermelha paga o valor da
+ * Azul Ponta Vermelha e vai para a Vermelha). Sem valor na tabela, usa a taxa padrão.
+ */
 export const taxasExame = (db) => db.config.taxasExame || TAXAS_EXAME_2026;
-export function taxaExameFaixa(db, idx) {
-  const v = taxasExame(db)[db.config.faixas[idx]?.nome];
+export function taxaExameFaixa(db, idxAtual) {
+  const v = taxasExame(db)[db.config.faixas[idxAtual ?? 0]?.nome];
   return v != null && v !== '' ? +v : +db.config.taxaExame || 0;
+}
+/**
+ * A cobrança `p` é a taxa do exame de quem está na faixa `idxDe` (indo para proximaFaixa(idxDe))? Cobranças novas guardam `faixaPara`;
+ * as antigas são reconhecidas pela descrição exata ("Taxa de exame — <faixa>"), sem confundir
+ * "Vermelha" com "Azul Ponta Vermelha". Da Neutra, vale também a antiga "Branca Ponta Vermelha".
+ */
+export function ehTaxaDoExame(db, p, idxDe) {
+  const de = idxDe ?? 0;
+  const idxPara = proximaFaixa(de);
+  if (p.tipo !== 'exame' || p.status === 'cancelado') return false;
+  if (p.faixaPara != null) return +p.faixaPara === idxPara && (p.faixaDe == null || +p.faixaDe === de);
+  const nomes = [db.config.faixas[idxPara]?.nome];
+  if (de === 0) nomes.push(db.config.faixas[1]?.nome);
+  return nomes.some((n) => n && (p.descricao || '').trim() === `Taxa de exame — ${n}`);
 }
 export const filialNome = (db, id) => db.filiais.find((f) => f.id === id)?.nome || '—';
 

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
-import { useDB, situacaoAluno, taxasExame, taxaExameFaixa, proximaFaixa } from '../../lib/db';
+import { useDB, situacaoAluno, taxasExame, taxaExameFaixa, ehTaxaDoExame, proximaFaixa } from '../../lib/db';
 import { brl, fmtDate, todayISO } from '../../lib/utils';
 
 import { PageHead, Card, Modal, Faixa } from '../../components/ui';
@@ -14,12 +14,14 @@ import { PixBox, InvestButton } from '../../components/shared';
 function TaxaProximoExame({ user, onPagar }) {
   const db = useDB();
   const faixas = db.config.faixas || [];
-  const idx = user.faixaIdx == null ? 0 : proximaFaixa(user.faixaIdx); // da Neutra, o exame é para a Branca
+  const de = user.faixaIdx ?? 0;
+  const idx = proximaFaixa(de); // da Neutra, o exame é para a Branca
   const proxima = faixas[idx];
-  if (!proxima || taxasExame(db)[proxima.nome] == null) return null; // última faixa da tabela (ou faixas pretas): sem taxa aqui
-  const valor = taxaExameFaixa(db, idx);
+  // A taxa é a da faixa que o aluno está concluindo; sem valor na tabela (e fora da Neutra/Branca Ponta Vermelha), não mostra
+  if (!proxima || (de > 1 && taxasExame(db)[faixas[de]?.nome] == null)) return null;
+  const valor = taxaExameFaixa(db, de);
   const cobranca = db.pagamentos
-    .filter((p) => p.pessoaId === user.id && p.tipo === 'exame' && (p.descricao || '').includes(proxima.nome))
+    .filter((p) => p.pessoaId === user.id && ehTaxaDoExame(db, p, de))
     .sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''))[0];
   const exame = db.eventos.filter((e) => e.tipo === 'exame' && e.data >= todayISO()).sort((a, b) => a.data.localeCompare(b.data))[0];
   return (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useDB, setDB, notify, professorVeAluno, frequencia, filialNome, taxaExameFaixa, proximaFaixa } from '../../lib/db';
+import { useDB, setDB, notify, professorVeAluno, frequencia, filialNome, taxaExameFaixa, ehTaxaDoExame, proximaFaixa } from '../../lib/db';
 import { uid, todayISO, addDays, fmtDate, brl } from '../../lib/utils';
 import { PageHead, Card, Avatar, Faixa, Tabs, useConfirm, toast, Empty, Search } from '../../components/ui';
 import { certificadoDaFaixa, certificadosEmLote } from '../../components/Certificado';
@@ -44,7 +44,7 @@ export default function Graduacao({ user }) {
 
   // ---------------- Taxa de exame (separada do resultado) ----------------
   const proxima = (a) => db.config.faixas[proximaFaixa(a.faixaIdx)];
-  const taxaDe = (a) => db.pagamentos.find((p) => p.pessoaId === a.id && p.tipo === 'exame' && p.status !== 'cancelado' && (p.descricao || '').includes(proxima(a)?.nome || '—'));
+  const taxaDe = (a) => db.pagamentos.find((p) => p.pessoaId === a.id && ehTaxaDoExame(db, p, a.faixaIdx));
   const podeLiberar = (a) => !!proxima(a) && !taxaDe(a);
   const liberarTaxas = (lista) => {
     const alvo = lista.filter(podeLiberar);
@@ -52,13 +52,18 @@ export default function Graduacao({ user }) {
     const agora = new Date().toISOString();
     setDB((d) => {
       for (const a of alvo) {
-        const nome = d.config.faixas[proximaFaixa(a.faixaIdx)]?.nome || 'graduação';
-        const valor = taxaExameFaixa(d, proximaFaixa(a.faixaIdx));
+        const de = a.faixaIdx ?? 0;
+        const para = proximaFaixa(de);
+        const nome = d.config.faixas[para]?.nome || 'graduação';
+        const atual = d.config.faixas[de]?.nome || '—';
+        // A taxa é a da faixa que o aluno está concluindo (tabela em Configurações)
+        const valor = taxaExameFaixa(d, de);
         d.pagamentos.push({
           id: uid('pg'), tipo: 'exame', pessoaId: a.id, filialId: a.filialId, competencia: hoje.slice(0, 7),
-          descricao: `Taxa de exame — ${nome}`, valor, vencimento, status: 'pendente', criadoEm: agora, lembretes: [], liberadaPor: user.nome,
+          descricao: `Taxa de exame — ${nome} (conclusão da ${atual})`, faixaDe: de, faixaPara: para,
+          valor, vencimento, status: 'pendente', criadoEm: agora, lembretes: [], liberadaPor: user.nome,
         });
-        notify(d, a.id, 'Taxa de exame liberada 🎖️', `Taxa para a faixa ${nome}: ${brl(valor)}, vencimento ${fmtDate(vencimento)}. Acesse Pagamentos para pagar e confirmar sua inscrição.`);
+        notify(d, a.id, 'Taxa de exame liberada 🎖️', `Conclusão da faixa ${atual} → ${nome}: ${brl(valor)}, vencimento ${fmtDate(vencimento)}. Acesse Pagamentos para pagar e confirmar sua inscrição.`);
       }
     });
     toast(alvo.length === 1 ? `Taxa liberada para ${alvo[0].nome.split(' ')[0]}.` : `${alvo.length} taxas de exame liberadas.`);
@@ -74,7 +79,7 @@ export default function Graduacao({ user }) {
       toast('Liberação da taxa desfeita.');
     }, 'Desfazer');
   const liberarUma = (a) =>
-    ask(`Liberar a taxa de exame de ${a.nome} (${proxima(a)?.nome}): ${brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}, vencimento ${fmtDate(vencimento)}?`, () => liberarTaxas([a]), 'Liberar taxa');
+    ask(`Liberar a taxa de exame de ${a.nome} (${proxima(a)?.nome}): ${brl(taxaExameFaixa(db, a.faixaIdx))}, vencimento ${fmtDate(vencimento)}?`, () => liberarTaxas([a]), 'Liberar taxa');
   const grupos = Object.values(
     alunos.filter(podeLiberar).reduce((acc, a) => {
       (acc[a.faixaIdx] ||= { idx: a.faixaIdx, alunos: [] }).alunos.push(a);
@@ -83,11 +88,11 @@ export default function Graduacao({ user }) {
   ).sort((x, y) => x.idx - y.idx);
   const gruposLote = grupos.filter((g) => faixaLote === '' || String(g.idx) === faixaLote);
   const doLote = gruposLote.flatMap((g) => g.alunos);
-  const totalLote = doLote.reduce((s, a) => s + taxaExameFaixa(db, proximaFaixa(a.faixaIdx)), 0);
+  const totalLote = doLote.reduce((s, a) => s + taxaExameFaixa(db, a.faixaIdx), 0);
   const liberarLote = () =>
     ask(
       `Liberar ${doLote.length} taxa(s) de exame, vencimento ${fmtDate(vencimento)}: ` +
-        gruposLote.map((g) => `${faixaNome(g.idx)} → ${faixaNome(proximaFaixa(g.idx))}: ${g.alunos.length} × ${brl(taxaExameFaixa(db, proximaFaixa(g.idx)))}`).join('; ') +
+        gruposLote.map((g) => `${faixaNome(g.idx)} → ${faixaNome(proximaFaixa(g.idx))}: ${g.alunos.length} × ${brl(taxaExameFaixa(db, g.idx))}`).join('; ') +
         `. Total ${brl(totalLote)}.`,
       () => liberarTaxas(doLote),
       'Liberar taxas'
@@ -228,7 +233,7 @@ export default function Graduacao({ user }) {
                   <option value="">Todas as graduações ({grupos.reduce((s, g) => s + g.alunos.length, 0)} alunos)</option>
                   {grupos.map((g) => (
                     <option key={g.idx} value={String(g.idx)}>
-                      {faixaNome(g.idx)} → {faixaNome(proximaFaixa(g.idx))} · {g.alunos.length} × {brl(taxaExameFaixa(db, proximaFaixa(g.idx)))}
+                      {faixaNome(g.idx)} → {faixaNome(proximaFaixa(g.idx))} · {g.alunos.length} × {brl(taxaExameFaixa(db, g.idx))}
                     </option>
                   ))}
                 </select>
@@ -268,7 +273,7 @@ export default function Graduacao({ user }) {
                       ) : null}
                     </div>
                   ) : proxima(a) ? (
-                    <button className="btn sm dark" title={`Taxa para ${proxima(a)?.nome}`} onClick={() => liberarUma(a)}>💳 Liberar taxa · {brl(taxaExameFaixa(db, proximaFaixa(a.faixaIdx)))}</button>
+                    <button className="btn sm dark" title={`Taxa para ${proxima(a)?.nome}`} onClick={() => liberarUma(a)}>💳 Liberar taxa · {brl(taxaExameFaixa(db, a.faixaIdx))}</button>
                   ) : (
                     <span className="badge">Última graduação</span>
                   )}
