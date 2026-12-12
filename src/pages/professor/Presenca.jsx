@@ -6,6 +6,7 @@ import { PageHead, Card, Avatar, Faixa, Tabs, toast, Empty, Field, Search, useAu
 import { AttendanceChart } from '../../components/shared';
 import { JustificativasEquipe } from '../../components/Justificativas';
 import { FrequenciaDetalhe } from '../../components/FrequenciaDetalhe';
+import { DiasSemAulaFilial } from '../../components/DiasSemAula';
 
 export default function Presenca({ user }) {
   const db = useDB();
@@ -105,7 +106,7 @@ export default function Presenca({ user }) {
       <PageHead title="Presença & Trava Mínima" sub={filial.nome}>
         <Search value={q} onChange={setQ} placeholder="Buscar aluno" />
       </PageHead>
-      <Tabs tabs={[['chamada', '✅ Chamada'], ['justificativas', `📝 Justificativas${nJust ? ` (${nJust})` : ''}`], ['historico', '📈 Histórico e gráficos'], ['horarios', '🕐 Horários de aula'], ['trava', '🔒 Trava mínima']]} value={tab} onChange={setTab} />
+      <Tabs tabs={[['chamada', '✅ Chamada'], ['justificativas', `📝 Justificativas${nJust ? ` (${nJust})` : ''}`], ['historico', '📈 Histórico e gráficos'], ['horarios', '🕐 Horários de aula'], ['semaula', '🎌 Feriados e férias'], ['trava', '🔒 Trava mínima']]} value={tab} onChange={setTab} />
 
       {tab === 'chamada' && (
         <Card
@@ -142,7 +143,7 @@ export default function Presenca({ user }) {
             <div className="xs muted mb">Alunos sem horário definido aparecem em todas as chamadas até escolherem o horário em “Meus Dados” (ou você definir na ficha do aluno).</div>
           )}
           {diaSemAula(db, data, filial.id) && (
-            <div className="alert ink mb small">🎌 <b>{diaSemAula(db, data, filial.id).nome}</b> — dia sem aula: ninguém fica com falta automática nesta data. Se teve aula, a Central pode marcar em Configurações → Feriados.</div>
+            <div className="alert ink mb small">{diaSemAula(db, data, filial.id).icone} <b>{diaSemAula(db, data, filial.id).nome}</b> — dia sem aula: nenhuma falta é computada nesta data (nem a lançada aqui). Presenças marcadas continuam valendo. Para mudar, veja a aba “Feriados e férias”.</div>
           )}
           {pelosAlunos > 0 && <div className="alert gold mb small">📲 {pelosAlunos} aluno(s) marcaram presença pelo app — já pré-selecionados. Salve para confirmar.</div>}
           {lista.length === 0 && <Empty>{turno ? `Nenhum aluno neste horário (${rotuloSessao}).` : 'Nenhum aluno ativo na filial.'}</Empty>}
@@ -214,6 +215,8 @@ export default function Presenca({ user }) {
       {tab === 'justificativas' && <JustificativasEquipe alunos={alunos} />}
 
       {tab === 'horarios' && <HorariosFilialEditor filial={filial} />}
+
+      {tab === 'semaula' && <DiasSemAulaFilial filial={filial} user={user} />}
 
       {tab === 'trava' && trava && (
         <Card title="Trava de presença mínima para o pré-exame">

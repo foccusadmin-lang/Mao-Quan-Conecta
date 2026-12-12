@@ -736,13 +736,24 @@ export function feriadosNacionais(ano) {
  * ou dia cadastrado em Configurações → Feriados e dias sem aula (todas as filiais ou uma).
  * Retorna { nome } ou null.
  */
+export const TIPOS_SEM_AULA = [
+  ['feriado', '🎌', 'Feriado'],
+  ['facultativo', '🏖️', 'Ponto facultativo'],
+  ['ferias', '🌴', 'Férias'],
+  ['sem_aula', '🚫', 'Sem aula'],
+];
+export const rotuloSemAula = (tipo) => TIPOS_SEM_AULA.find((t) => t[0] === tipo) || TIPOS_SEM_AULA[3];
+/** O período cadastrado (um dia ou de `data` até `ate`, para férias e recessos) inclui `data`? */
+export const noPeriodoSemAula = (x, data) => data >= x.data && data <= (x.ate || x.data);
 export function diaSemAula(db, data, filialId) {
   const cfg = db.config || {};
-  const extra = (cfg.diasSemAula || []).find((x) => x.data === data && (!x.filialId || x.filialId === filialId));
-  if (extra) return { nome: extra.nome || 'Sem aula' };
+  // Da Central (todas as filiais ou uma) e os definidos pelo professor da filial
+  const daFilial = filialId ? db.filiais?.find((f) => f.id === filialId)?.diasSemAula || [] : [];
+  const extra = [...(cfg.diasSemAula || []), ...daFilial].find((x) => noPeriodoSemAula(x, data) && (!x.filialId || x.filialId === filialId));
+  if (extra) return { nome: extra.nome || rotuloSemAula(extra.tipo)[2], tipo: extra.tipo || 'sem_aula', icone: rotuloSemAula(extra.tipo)[1] };
   if ((cfg.feriadosComAula || []).includes(data)) return null;
   const nac = feriadosNacionais(+data.slice(0, 4)).find((x) => x.data === data);
-  return nac ? { nome: nac.nome } : null;
+  return nac ? { nome: nac.nome, tipo: 'feriado', icone: '🎌' } : null;
 }
 
 /**
@@ -769,7 +780,7 @@ export const ehFalta = (p) => !!p?.falta;
  * e só conta como presente a aula que tem presença confirmada. Várias aulas no mesmo dia contam separadas,
  * e treino fora dos horários dele aparece como extra (não passa de 100% nem esconde faltas).
  * Sem horários escolhidos: estimativa pela carga horária da filial (aulas por semana).
- * Faltas lançadas na chamada sempre entram como faltas.
+ * Faltas lançadas na chamada entram como faltas, menos em feriado, ponto facultativo, férias ou dia sem aula.
  * Falta com justificativa aceita (abonada) sai da conta: não é falta nem aula prevista.
  * ausencias: cada aula perdida (mais recente primeiro), para o aluno justificar.
  */
@@ -781,7 +792,9 @@ export function frequencia(db, aluno, dias = 90) {
   const maxFaltas = filial?.maxFaltas ?? 99;
   const registros = db.presencas.filter((p) => p.alunoId === aluno.id && p.data >= inicio && p.data <= hoje);
   const confirmadas = registros.filter((p) => p.confirmada && !ehFalta(p));
-  const lancadas = registros.filter(ehFalta);
+  // Falta lançada em feriado, ponto facultativo, férias ou dia sem aula não conta
+  const emDiaSemAula = (p) => ehFalta(p) && !!diaSemAula(db, p.data, p.filialId || aluno.filialId);
+  const lancadas = registros.filter((p) => ehFalta(p) && !emDiaSemAula(p));
   const justificativas = new Map((aluno.justificativas || []).map((j) => [j.chave, j]));
   const abonada = (k) => justificativas.get(k)?.status === 'aceita';
 
@@ -802,6 +815,7 @@ export function frequencia(db, aluno, dias = 90) {
     const pct = Math.min(100, Math.round((presentes / previstas) * 100));
     // Sem grade: o detalhe é a lista dos próprios registros (presenças, faltas e marcações do app)
     const detalhe = registros
+      .filter((p) => !emDiaSemAula(p))
       .map((p) => {
         const k = `${p.data}|${p.horario || p.turno || 'dia'}`;
         const falta = ehFalta(p);
